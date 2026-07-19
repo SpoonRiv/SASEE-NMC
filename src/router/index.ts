@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import ActivitiesPage from '@/pages/ActivitiesPage.vue'
 import AppLayoutPage from '@/pages/AppLayoutPage.vue'
-import DashboardPage from '@/pages/DashboardPage.vue'
+import CalendarPage from '@/pages/CalendarPage.vue'
 import LoginPage from '@/pages/LoginPage.vue'
 import OrganizationPage from '@/pages/OrganizationPage.vue'
 import ReportsPage from '@/pages/ReportsPage.vue'
@@ -27,7 +27,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'dashboard',
         name: 'dashboard',
-        component: DashboardPage,
+        redirect: '/tasks',
       },
       {
         path: 'organization',
@@ -38,6 +38,11 @@ const routes: RouteRecordRaw[] = [
         path: 'activities',
         name: 'activities',
         component: ActivitiesPage,
+      },
+      {
+        path: 'calendar',
+        name: 'calendar',
+        component: CalendarPage,
       },
       {
         path: 'tasks',
@@ -77,7 +82,11 @@ router.beforeEach((to) => {
   }
 
   if (to.name === 'login' && isLoggedIn) {
-    return { name: 'dashboard' }
+    return { name: 'tasks' }
+  }
+
+  if (to.name === 'workhours' && store.currentUser?.role === 'CORE_MEMBER') {
+    return { name: 'tasks' }
   }
 
   return true

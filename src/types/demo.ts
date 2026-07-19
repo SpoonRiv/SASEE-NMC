@@ -24,6 +24,7 @@ export interface User {
   phone: string
   role: UserRole
   postName: string
+  identityTag?: string
   organization: string
   managedGroups: string[]
   groupIds: number[]
@@ -64,6 +65,21 @@ export interface Task {
   priority: '高' | '中' | '低'
   archiveLink?: string
   archiveTitle?: string
+}
+
+export interface CalendarEntry {
+  id: number
+  publishDate: string
+  activityTitle: string
+  taskName: string
+  groupName: string
+  ownerName: string
+  assigneeName: string
+  status: TaskStatus
+  publishedBy: string
+  publishedByRole: UserRole
+  updatedBy: string
+  updatedAt: string
 }
 
 export interface Submission {
@@ -140,6 +156,7 @@ export interface BootstrapPayload {
   currentUser: User
   users: User[]
   activities: Activity[]
+  calendarEntries: CalendarEntry[]
   tasks: Task[]
   submissions: Submission[]
   workHours: WorkHourRecord[]

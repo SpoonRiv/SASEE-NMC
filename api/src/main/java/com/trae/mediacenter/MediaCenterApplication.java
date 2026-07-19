@@ -19,6 +19,8 @@ public class MediaCenterApplication {
 
     private static final Pattern TASK_STATUS_PATH = Pattern.compile("^/api/tasks/(\\d+)/status$");
     private static final Pattern WORK_HOUR_REVIEW_PATH = Pattern.compile("^/api/workhours/(\\d+)/review$");
+    private static final Pattern WORK_HOUR_PATH = Pattern.compile("^/api/workhours/(\\d+)$");
+    private static final Pattern CALENDAR_ENTRY_PATH = Pattern.compile("^/api/calendar/(\\d+)$");
 
     private final DemoDataService demoDataService = new DemoDataService();
 
@@ -63,6 +65,10 @@ public class MediaCenterApplication {
                 sendJson(exchange, 200, ApiResponse.ok(demoDataService.getActivities()));
                 return;
             }
+            if (matches(exchange, method, path, "GET", "/api/calendar")) {
+                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getCalendarEntries()));
+                return;
+            }
             if (matches(exchange, method, path, "GET", "/api/tasks")) {
                 sendJson(exchange, 200, ApiResponse.ok(demoDataService.getTasks()));
                 return;
@@ -86,6 +92,21 @@ public class MediaCenterApplication {
                 sendJson(exchange, 200, ApiResponse.ok(demoDataService.login(account, password)));
                 return;
             }
+            if (matches(exchange, method, path, "POST", "/api/calendar")) {
+                String body = readBody(exchange.getRequestBody());
+                sendJson(exchange, 200, ApiResponse.ok(demoDataService.createCalendarEntry(
+                    extractString(body, "publishDate"),
+                    extractString(body, "activityTitle"),
+                    extractString(body, "taskName"),
+                    extractString(body, "groupName"),
+                    extractString(body, "ownerName"),
+                    extractString(body, "assigneeName"),
+                    extractString(body, "status"),
+                    extractString(body, "operatorName"),
+                    extractString(body, "operatorRole")
+                )));
+                return;
+            }
 
             Matcher taskMatcher = TASK_STATUS_PATH.matcher(path);
             if ("PATCH".equalsIgnoreCase(method) && taskMatcher.matches()) {
@@ -103,6 +124,37 @@ public class MediaCenterApplication {
                 String comment = extractString(body, "comment");
                 long workHourId = Long.parseLong(workHourMatcher.group(1));
                 sendJson(exchange, 200, ApiResponse.ok(demoDataService.reviewWorkHour(workHourId, status, comment)));
+                return;
+            }
+
+            Matcher workHourEditMatcher = WORK_HOUR_PATH.matcher(path);
+            if ("PATCH".equalsIgnoreCase(method) && workHourEditMatcher.matches()) {
+                String body = readBody(exchange.getRequestBody());
+                long workHourId = Long.parseLong(workHourEditMatcher.group(1));
+                sendJson(exchange, 200, ApiResponse.ok(demoDataService.updateWorkHour(
+                    workHourId,
+                    extractDouble(body, "hours"),
+                    extractString(body, "comment")
+                )));
+                return;
+            }
+
+            Matcher calendarMatcher = CALENDAR_ENTRY_PATH.matcher(path);
+            if ("PATCH".equalsIgnoreCase(method) && calendarMatcher.matches()) {
+                String body = readBody(exchange.getRequestBody());
+                long entryId = Long.parseLong(calendarMatcher.group(1));
+                sendJson(exchange, 200, ApiResponse.ok(demoDataService.updateCalendarEntry(
+                    entryId,
+                    extractString(body, "publishDate"),
+                    extractString(body, "activityTitle"),
+                    extractString(body, "taskName"),
+                    extractString(body, "groupName"),
+                    extractString(body, "ownerName"),
+                    extractString(body, "assigneeName"),
+                    extractString(body, "status"),
+                    extractString(body, "operatorName"),
+                    extractString(body, "operatorRole")
+                )));
                 return;
             }
 
@@ -136,6 +188,14 @@ public class MediaCenterApplication {
         Pattern pattern = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"");
         Matcher matcher = pattern.matcher(json);
         return matcher.find() ? matcher.group(1) : "";
+    }
+
+    private double extractDouble(String json, String key) {
+        String value = extractString(json, key);
+        if (value.isBlank()) {
+            return 0;
+        }
+        return Double.parseDouble(value);
     }
 
     private void sendJson(HttpExchange exchange, int statusCode, Object payload) throws IOException {

@@ -21,6 +21,7 @@ public final class ApiModels {
         String phone,
         String role,
         String postName,
+        String identityTag,
         String organization,
         List<String> managedGroups,
         List<Long> groupIds
@@ -71,6 +72,22 @@ public final class ApiModels {
         String priority,
         String archiveLink,
         String archiveTitle
+    ) {
+    }
+
+    public record CalendarEntry(
+        Long id,
+        String publishDate,
+        String activityTitle,
+        String taskName,
+        String groupName,
+        String ownerName,
+        String assigneeName,
+        String status,
+        String publishedBy,
+        String publishedByRole,
+        String updatedBy,
+        String updatedAt
     ) {
     }
 
@@ -127,6 +144,7 @@ public final class ApiModels {
         UserSummary currentUser,
         List<UserSummary> users,
         List<Activity> activities,
+        List<CalendarEntry> calendarEntries,
         List<Task> tasks,
         List<Submission> submissions,
         List<WorkHour> workHours,
@@ -148,6 +166,19 @@ public final class ApiModels {
     }
 
     public record WorkHourReviewRequest(String status, String comment) {
+    }
+
+    public record CalendarEntryUpsertRequest(
+        String publishDate,
+        String activityTitle,
+        String taskName,
+        String groupName,
+        String ownerName,
+        String assigneeName,
+        String status,
+        String operatorName,
+        String operatorRole
+    ) {
     }
 
     public record ApiResponse<T>(boolean success, T data) {

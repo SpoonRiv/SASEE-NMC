@@ -25,29 +25,31 @@ async function handleLogin() {
     return
   }
   errorMessage.value = ''
-  router.push('/dashboard')
+  router.push('/tasks')
 }
 </script>
 
 <template>
   <div class="app-surface relative min-h-screen px-4 py-6 sm:px-6 sm:py-10">
-    <div class="absolute left-4 top-4 sm:left-6 sm:top-6">
-      <img
-        :src="automationCollegeLogo"
-        alt="自动化科学与电气工程学院"
-        class="h-10 w-auto max-w-full object-contain sm:h-12"
-      >
-    </div>
+    <div class="absolute inset-x-0 top-0">
+      <div class="mx-auto flex max-w-[1600px] items-center justify-between px-3 py-3 sm:px-4 lg:px-6">
+        <img
+          :src="automationCollegeLogo"
+          alt="自动化科学与电气工程学院"
+          class="h-14 w-auto max-w-full object-contain sm:h-16"
+        >
 
-    <button
-      class="btn-secondary btn-action absolute right-4 top-4 rounded-2xl p-3 sm:right-6 sm:top-6"
-      @click="toggleTheme"
-    >
-      <component
-        :is="isDark ? SunMedium : MoonStar"
-        class="h-5 w-5"
-      />
-    </button>
+        <button
+          class="btn-secondary btn-action inline-flex h-14 w-14 items-center justify-center rounded-2xl"
+          @click="toggleTheme"
+        >
+          <component
+            :is="isDark ? SunMedium : MoonStar"
+            class="h-5 w-5"
+          />
+        </button>
+      </div>
+    </div>
 
     <div class="mx-auto flex min-h-[calc(100vh-3rem)] max-w-2xl items-center justify-center sm:min-h-[calc(100vh-5rem)]">
       <section class="app-panel w-full rounded-[32px] p-6 sm:p-8">

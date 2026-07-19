@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
   activities,
+  calendarEntries,
   dashboardMetrics,
   groupWorkload,
   submissions,
@@ -12,8 +13,17 @@ import {
   workHours,
   workflowStates,
 } from '@/data/mockData'
-import { fetchBootstrap, loginByAccount, patchTaskStatus, reviewWorkHourApi } from '@/lib/api'
+import {
+  createCalendarEntryApi,
+  fetchBootstrap,
+  loginByAccount,
+  patchTaskStatus,
+  reviewWorkHourApi,
+  updateWorkHourApi,
+  updateCalendarEntryApi,
+} from '@/lib/api'
 import type {
+  CalendarEntry,
   DashboardMetric,
   OrganizationSummary,
   ReportItem,
@@ -28,6 +38,7 @@ import type {
 
 type RoleCapabilities = {
   canPublishTask: boolean
+  canManageCalendar: boolean
   canAssignGroup: boolean
   canAssignMember: boolean
   canReviewWorkHours: boolean
@@ -71,10 +82,29 @@ function normalizeTask(task: Task): Task {
 function normalizeUser(user: User): User {
   return {
     ...user,
+    identityTag: normalizeIdentityTag(user.identityTag, user.role, user.postName),
     phone: user.phone || '待补充',
     managedGroups: user.managedGroups ?? [],
     groupIds: user.groupIds ?? [],
   }
+}
+
+/** 将身份标签归一为最多 3 个字的展示文案。 */
+function normalizeIdentityTag(identityTag: string | undefined, role: User['role'], postName: string) {
+  const normalized = identityTag?.trim()
+  if (normalized) {
+    return normalized.slice(0, 3)
+  }
+  if (role === 'COUNSELOR') {
+    return '辅导员'
+  }
+  if (role === 'MINISTER') {
+    return postName.includes('主席') ? '主席' : '部长'
+  }
+  if (role === 'LEADER') {
+    return '组长'
+  }
+  return '骨干'
 }
 
 function normalizeWorkflowStates(items: WorkflowState[]): WorkflowState[] {
@@ -141,6 +171,7 @@ function getRoleCapabilities(role?: User['role']): RoleCapabilities {
     case 'COUNSELOR':
       return {
         canPublishTask: true,
+        canManageCalendar: true,
         canAssignGroup: false,
         canAssignMember: false,
         canReviewWorkHours: false,
@@ -154,6 +185,7 @@ function getRoleCapabilities(role?: User['role']): RoleCapabilities {
     case 'MINISTER':
       return {
         canPublishTask: false,
+        canManageCalendar: true,
         canAssignGroup: true,
         canAssignMember: true,
         canReviewWorkHours: true,
@@ -167,6 +199,7 @@ function getRoleCapabilities(role?: User['role']): RoleCapabilities {
     case 'LEADER':
       return {
         canPublishTask: false,
+        canManageCalendar: false,
         canAssignGroup: false,
         canAssignMember: true,
         canReviewWorkHours: false,
@@ -180,6 +213,7 @@ function getRoleCapabilities(role?: User['role']): RoleCapabilities {
     default:
       return {
         canPublishTask: false,
+        canManageCalendar: false,
         canAssignGroup: false,
         canAssignMember: false,
         canReviewWorkHours: false,
@@ -200,6 +234,7 @@ export const useAppStore = defineStore('app', () => {
   const usingRemote = ref(false)
   const usersRef = ref<User[]>([...users])
   const activitiesRef = ref([...activities])
+  const calendarEntriesRef = ref<CalendarEntry[]>([...calendarEntries])
   const taskItems = ref([...tasks])
   const workHourItems = ref([...workHours])
   const submissionsRef = ref([...submissions])
@@ -225,16 +260,7 @@ export const useAppStore = defineStore('app', () => {
   const currentUser = computed(() => usersRef.value.find((item) => item.id === currentUserId.value) ?? null)
   const roleCapabilities = computed(() => getRoleCapabilities(currentUser.value?.role))
   const roleLabel = computed(() => {
-    switch (currentUser.value?.role) {
-      case 'COUNSELOR':
-        return '辅导员'
-      case 'MINISTER':
-        return '主席 / 部长'
-      case 'LEADER':
-        return '组长'
-      default:
-        return '骨干'
-    }
+    return currentUser.value?.identityTag ?? '骨干'
   })
   const roleSummary = computed(() => {
     switch (currentUser.value?.role) {
@@ -366,9 +392,15 @@ export const useAppStore = defineStore('app', () => {
     groupWorkloadRef.value = buildGroupWorkload(taskItems.value)
   }
 
+  /** 返回下一个宣传日历条目编号。 */
+  function getNextCalendarEntryId() {
+    return Math.max(...calendarEntriesRef.value.map((item) => item.id), 1000) + 1
+  }
+
   function applyBootstrapData(payload: Awaited<ReturnType<typeof fetchBootstrap>>) {
     usersRef.value = payload.users.map(normalizeUser)
     activitiesRef.value = payload.activities
+    calendarEntriesRef.value = payload.calendarEntries
     taskItems.value = payload.tasks.map(normalizeTask)
     submissionsRef.value = payload.submissions
     workHourItems.value = payload.workHours
@@ -454,6 +486,109 @@ export const useAppStore = defineStore('app', () => {
       target.reviewComment = comment
       refreshDerivedState()
     }
+  }
+
+  /** 审核前允许负责人修正工时数与说明。 */
+  async function updateWorkHour(recordId: number, hours: number, comment: string) {
+    if (usingRemote.value) {
+      try {
+        const updated = await updateWorkHourApi(recordId, hours, comment)
+        workHourItems.value = workHourItems.value.map((item) => (item.id === recordId ? updated : item))
+        refreshDerivedState()
+        return
+      } catch {
+        usingRemote.value = false
+      }
+    }
+    const target = workHourItems.value.find((item) => item.id === recordId)
+    if (target) {
+      target.hours = hours > 0 ? hours : target.hours
+      target.reviewComment = comment || target.reviewComment
+      refreshDerivedState()
+    }
+  }
+
+  /** 创建宣传日历条目，仅允许辅导员和主席部长维护。 */
+  async function createCalendarEntry(input: {
+    publishDate: string
+    activityTitle: string
+    taskName: string
+    groupName: string
+    ownerName: string
+    assigneeName: string
+    status: TaskStatus
+  }) {
+    const operatorName = currentUser.value?.name ?? ''
+    const operatorRole = currentUser.value?.role ?? ''
+    if (usingRemote.value) {
+      try {
+        const created = await createCalendarEntryApi({
+          ...input,
+          operatorName,
+          operatorRole,
+        })
+        calendarEntriesRef.value = [...calendarEntriesRef.value, created].sort((left, right) =>
+          left.publishDate.localeCompare(right.publishDate),
+        )
+        return
+      } catch {
+        usingRemote.value = false
+      }
+    }
+
+    calendarEntriesRef.value = [
+      ...calendarEntriesRef.value,
+      {
+        id: getNextCalendarEntryId(),
+        ...input,
+        publishedBy: operatorName,
+        publishedByRole: (operatorRole as User['role']) || 'COUNSELOR',
+        updatedBy: operatorName,
+        updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      },
+    ].sort((left, right) => left.publishDate.localeCompare(right.publishDate))
+  }
+
+  /** 更新宣传日历条目，仅允许辅导员和主席部长维护。 */
+  async function updateCalendarEntry(entryId: number, input: {
+    publishDate: string
+    activityTitle: string
+    taskName: string
+    groupName: string
+    ownerName: string
+    assigneeName: string
+    status: TaskStatus
+  }) {
+    const operatorName = currentUser.value?.name ?? ''
+    const operatorRole = currentUser.value?.role ?? ''
+    if (usingRemote.value) {
+      try {
+        const updated = await updateCalendarEntryApi(entryId, {
+          ...input,
+          operatorName,
+          operatorRole,
+        })
+        calendarEntriesRef.value = calendarEntriesRef.value
+          .map((item) => (item.id === entryId ? updated : item))
+          .sort((left, right) => left.publishDate.localeCompare(right.publishDate))
+        return
+      } catch {
+        usingRemote.value = false
+      }
+    }
+
+    calendarEntriesRef.value = calendarEntriesRef.value
+      .map((item) =>
+        item.id === entryId
+          ? {
+              ...item,
+              ...input,
+              updatedBy: operatorName,
+              updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+            }
+          : item,
+      )
+      .sort((left, right) => left.publishDate.localeCompare(right.publishDate))
   }
 
   function publishTask(input: {
@@ -562,10 +697,12 @@ export const useAppStore = defineStore('app', () => {
 
   return {
     activities: activitiesRef,
+    calendarEntries: calendarEntriesRef,
     assignableUsers,
     booting,
     completedTaskCount,
     currentUser,
+    createCalendarEntry,
     dashboardMetrics: dashboardMetricsRef,
     roleCapabilities,
     roleLabel,
@@ -590,6 +727,8 @@ export const useAppStore = defineStore('app', () => {
     getJoinedGroups,
     getUserPendingTasks,
     submitWorkHour,
+    updateWorkHour,
+    updateCalendarEntry,
     updateTaskStatus,
     usingRemote,
     users: usersRef,

@@ -22,6 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+/.VSCodeCounter
 
 # Local database
 /api/data/media_center.db

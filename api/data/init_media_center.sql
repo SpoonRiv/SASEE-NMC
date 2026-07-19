@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
     phone TEXT NOT NULL,
     role TEXT NOT NULL,
     post_name TEXT NOT NULL,
+    identity_tag TEXT NOT NULL DEFAULT '',
     organization TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'ACTIVE'
 );
@@ -35,138 +36,67 @@ CREATE TABLE IF NOT EXISTS user_groups (
     FOREIGN KEY (group_id) REFERENCES work_groups(id)
 );
 
+CREATE TABLE IF NOT EXISTS calendar_entries (
+    id INTEGER PRIMARY KEY,
+    publish_date TEXT NOT NULL,
+    activity_title TEXT NOT NULL,
+    task_name TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    assignee_name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    published_by TEXT NOT NULL,
+    published_by_role TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 INSERT OR IGNORE INTO work_groups (id, name, organization) VALUES
     (1, '新闻组', '本科学生会'),
     (2, '摄影组', '本科学生会'),
-    (3, '节庆组', '本科学生会'),
-    (4, '机动组', '本科学生会'),
-    (5, '专栏组', '本科学生会'),
     (6, '设计组', '本科学生会');
 
 INSERT OR IGNORE INTO users (id, name, student_no, login_name, password_hash, phone, role, post_name, organization, status) VALUES
     (1, '演示辅导员', 'DEMO0001', 'DEMO0001', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000001', 'COUNSELOR', '辅导员', '学院学生工作', 'ACTIVE'),
     (2, '演示主席', 'DEMO0002', 'DEMO0002', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000002', 'MINISTER', '本科学生会主席', '本科学生会', 'ACTIVE'),
-    (3, '演示部长A', 'DEMO0003', 'DEMO0003', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000003', 'MINISTER', '宣传一部部长', '本科学生会', 'ACTIVE'),
-    (4, '演示部长B', 'DEMO0004', 'DEMO0004', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000004', 'MINISTER', '宣传二部负责人', '本科学生会', 'ACTIVE'),
     (5, '演示组长01', 'DEMO0005', 'DEMO0005', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000005', 'LEADER', '宣传一部组长', '本科学生会', 'ACTIVE'),
     (6, '演示成员01', 'DEMO0006', 'DEMO0006', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000006', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (7, '演示部长C', 'DEMO0007', 'DEMO0007', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000007', 'MINISTER', '宣传二部负责人', '本科学生会', 'ACTIVE'),
-    (8, '演示组长02', 'DEMO0008', 'DEMO0008', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000008', 'LEADER', '宣传一部组长', '本科学生会', 'ACTIVE'),
-    (9, '演示组长03', 'DEMO0009', 'DEMO0009', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000009', 'LEADER', '宣传一部组长', '本科学生会', 'ACTIVE'),
-    (10, '演示组长04', 'DEMO0010', 'DEMO0010', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000010', 'LEADER', '宣传一部组长', '本科学生会', 'ACTIVE'),
-    (11, '演示组长05', 'DEMO0011', 'DEMO0011', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000011', 'LEADER', '宣传二部组长', '本科学生会', 'ACTIVE'),
-    (12, '演示组长06', 'DEMO0012', 'DEMO0012', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000012', 'LEADER', '宣传二部组长', '本科学生会', 'ACTIVE'),
-    (13, '演示组长07', 'DEMO0013', 'DEMO0013', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000013', 'LEADER', '宣传二部组长', '本科学生会', 'ACTIVE'),
-    (14, '演示成员02', 'DEMO0014', 'DEMO0014', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000014', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (15, '演示成员03', 'DEMO0015', 'DEMO0015', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000015', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (16, '演示成员04', 'DEMO0016', 'DEMO0016', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000016', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (17, '演示成员05', 'DEMO0017', 'DEMO0017', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000017', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (18, '演示成员06', 'DEMO0018', 'DEMO0018', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000018', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (19, '演示成员07', 'DEMO0019', 'DEMO0019', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000019', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (20, '演示成员08', 'DEMO0020', 'DEMO0020', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000020', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (21, '演示成员09', 'DEMO0021', 'DEMO0021', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000021', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (22, '演示成员10', 'DEMO0022', 'DEMO0022', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000022', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (23, '演示成员11', 'DEMO0023', 'DEMO0023', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000023', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (24, '演示成员12', 'DEMO0024', 'DEMO0024', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000024', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (25, '演示成员13', 'DEMO0025', 'DEMO0025', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000025', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (26, '演示成员14', 'DEMO0026', 'DEMO0026', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000026', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (27, '演示成员15', 'DEMO0027', 'DEMO0027', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000027', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (28, '演示成员16', 'DEMO0028', 'DEMO0028', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000028', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (29, '演示成员17', 'DEMO0029', 'DEMO0029', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000029', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (30, '演示成员18', 'DEMO0030', 'DEMO0030', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000030', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (31, '演示成员19', 'DEMO0031', 'DEMO0031', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000031', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (32, '演示成员20', 'DEMO0032', 'DEMO0032', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000032', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (33, '演示成员21', 'DEMO0033', 'DEMO0033', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000033', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (34, '演示成员22', 'DEMO0034', 'DEMO0034', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000034', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (35, '演示成员23', 'DEMO0035', 'DEMO0035', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000035', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (36, '演示成员24', 'DEMO0036', 'DEMO0036', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000036', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (37, '演示成员25', 'DEMO0037', 'DEMO0037', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000037', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (38, '演示成员26', 'DEMO0038', 'DEMO0038', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000038', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (39, '演示成员27', 'DEMO0039', 'DEMO0039', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000039', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (40, '演示成员28', 'DEMO0040', 'DEMO0040', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000040', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE'),
-    (41, '演示成员29', 'DEMO0041', 'DEMO0041', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000041', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE');
+    (14, '演示成员02', 'DEMO0014', 'DEMO0014', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000014', 'CORE_MEMBER', '骨干', '本科学生会', 'ACTIVE');
+
+UPDATE users
+SET identity_tag = CASE
+    WHEN role = 'COUNSELOR' THEN '辅导员'
+    WHEN role = 'MINISTER' AND post_name LIKE '%主席%' THEN '主席'
+    WHEN role = 'MINISTER' THEN '部长'
+    WHEN role = 'LEADER' THEN '组长'
+    ELSE '骨干'
+END
+WHERE identity_tag = '';
 
 INSERT OR IGNORE INTO managed_groups (user_id, group_name, sort_order) VALUES
     (1, '本科学生会', 1),
     (2, '新闻组', 1),
     (2, '摄影组', 2),
-    (2, '节庆组', 3),
-    (2, '机动组', 4),
-    (2, '专栏组', 5),
-    (2, '设计组', 6),
-    (3, '新闻组', 1),
-    (3, '节庆组', 2),
-    (3, '机动组', 3),
-    (3, '专栏组', 4),
-    (4, '摄影组', 1),
-    (4, '设计组', 2),
+    (2, '设计组', 3),
     (5, '新闻组', 1),
-    (7, '摄影组', 1),
-    (7, '设计组', 2),
-    (8, '专栏组', 1),
-    (9, '节庆组', 1),
-    (10, '机动组', 1),
-    (11, '设计组', 1),
-    (12, '摄影组', 1),
-    (13, '设计组', 1);
+    (5, '摄影组', 2),
+    (5, '设计组', 3);
 
 INSERT OR IGNORE INTO user_groups (user_id, group_id) VALUES
     (5, 1),
+    (5, 2),
+    (5, 6),
     (6, 1),
     (6, 2),
-    (8, 5),
-    (9, 3),
-    (10, 4),
-    (11, 6),
-    (12, 2),
-    (13, 6),
-    (14, 3),
-    (14, 4),
-    (15, 1),
-    (15, 5),
-    (16, 1),
-    (16, 4),
-    (17, 3),
-    (17, 4),
-    (18, 1),
-    (18, 4),
-    (19, 4),
-    (19, 5),
-    (20, 3),
-    (20, 5),
-    (21, 4),
-    (21, 5),
-    (22, 4),
-    (22, 5),
-    (23, 1),
-    (23, 5),
-    (24, 3),
-    (24, 4),
-    (25, 3),
-    (25, 5),
-    (26, 1),
-    (26, 3),
-    (27, 2),
-    (28, 2),
-    (29, 3),
-    (29, 6),
-    (30, 5),
-    (30, 6),
-    (31, 3),
-    (31, 6),
-    (32, 3),
-    (32, 6),
-    (33, 5),
-    (33, 6),
-    (34, 4),
-    (34, 6),
-    (35, 1),
-    (35, 6),
-    (36, 1),
-    (36, 6),
-    (37, 2),
-    (38, 2),
-    (39, 2),
-    (40, 2),
-    (41, 1),
-    (41, 2);
+    (14, 1),
+    (14, 6);
+
+INSERT OR IGNORE INTO calendar_entries (
+    id, publish_date, activity_title, task_name, group_name, owner_name, assignee_name, status,
+    published_by, published_by_role, updated_by, updated_at
+) VALUES
+    (1001, '2026-09-18', '学院品牌活动专题宣传', '学院品牌活动新闻稿统稿', '新闻组', '演示组长01', '演示成员02', '进行中', '演示辅导员', 'COUNSELOR', '演示主席', '2026-09-17 09:00'),
+    (1002, '2026-09-18', '学院品牌活动专题宣传', '活动摄影直播图整理', '摄影组', '演示组长01', '演示成员01', '审核修改中', '演示主席', 'MINISTER', '演示组长01', '2026-09-18 11:20'),
+    (1003, '2026-09-23', '新生季专题推送', '迎新主题海报版式设计', '设计组', '演示组长01', '演示成员02', '待填报工时', '演示辅导员', 'COUNSELOR', '演示主席', '2026-09-22 09:00'),
+    (1004, '2026-09-24', '学院品牌活动专题宣传', '讲座现场补拍选图', '摄影组', '演示组长01', '演示成员02', '待整理归档', '演示主席', 'MINISTER', '演示组长01', '2026-09-24 10:30'),
+    (1005, '2026-09-25', '新生季专题推送', '宣传图文封面复核', '设计组', '演示主席', '演示成员01', '审核修改中', '演示辅导员', 'COUNSELOR', '演示主席', '2026-09-24 18:00');
