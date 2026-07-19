@@ -8,8 +8,9 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "check": "vue-tsc -b",
-    "api:compile": "mkdir -p api/out && javac --release 21 -d api/out $(find api/src/main/java -name '*.java')",
+    "api:compile": "node scripts/compile-api.mjs",
     "api:start": "npm run api:compile && java -cp api/out com.trae.mediacenter.MediaCenterApplication",
+    "api:reset-db": "node scripts/reset-db.mjs",
     "test": "vitest run",
     "lint": "eslint . --ext .ts,.vue",
     "lint:fix": "eslint . --ext .ts,.vue --fix"

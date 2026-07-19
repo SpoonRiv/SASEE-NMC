@@ -26,7 +26,11 @@
 
 ## 本地部署环境
 
-建议在 `macOS / Linux / WSL` 环境运行。
+当前仓库已经调整为跨平台启动方式，支持：
+
+- `Windows 10/11`
+- `macOS`
+- `Linux`
 
 需要提前安装：
 
@@ -35,7 +39,102 @@
 - `JDK 21`
 - `sqlite3`
 
-可用下面命令检查：
+## 安装说明
+
+### Windows 10/11
+
+建议使用 `PowerShell` 作为命令行终端。
+
+#### 1. 安装 Git
+
+任选其一：
+
+- 安装 [Git for Windows](https://git-scm.com/download/win)
+- 或使用：
+
+```powershell
+winget install Git.Git
+```
+
+#### 2. 安装 Node.js
+
+任选其一：
+
+- 安装 [Node.js LTS](https://nodejs.org/)
+- 或使用：
+
+```powershell
+winget install OpenJS.NodeJS.LTS
+```
+
+#### 3. 安装 JDK 21
+
+任选其一：
+
+- 安装 [Eclipse Temurin 21 JDK](https://adoptium.net/)
+- 或使用：
+
+```powershell
+winget install EclipseAdoptium.Temurin.21.JDK
+```
+
+#### 4. 安装 SQLite
+
+任选其一：
+
+- 安装 [SQLite 官方预编译工具](https://www.sqlite.org/download.html)
+- 或使用：
+
+```powershell
+winget install SQLite.SQLite
+```
+
+#### 5. 重新打开 PowerShell，检查环境
+
+```powershell
+node -v
+npm -v
+javac -version
+sqlite3 --version
+```
+
+### macOS
+
+如果你使用 Homebrew，可直接执行：
+
+```bash
+brew install node
+brew install openjdk@21
+brew install sqlite
+```
+
+安装完成后检查：
+
+```bash
+node -v
+npm -v
+javac -version
+sqlite3 --version
+```
+
+### Linux
+
+不同发行版安装方式略有不同，下面给出常见示例。
+
+#### Ubuntu / Debian
+
+```bash
+sudo apt update
+sudo apt install -y nodejs npm openjdk-21-jdk sqlite3
+```
+
+#### Fedora
+
+```bash
+sudo dnf install -y nodejs npm java-21-openjdk-devel sqlite
+```
+
+安装完成后检查：
 
 ```bash
 node -v
@@ -48,12 +147,29 @@ sqlite3 --version
 
 ### 1. 克隆项目
 
+Windows PowerShell：
+
+```powershell
+git clone <你的 GitHub 仓库地址>
+cd <仓库目录>
+```
+
+macOS / Linux：
+
 ```bash
 git clone <你的 GitHub 仓库地址>
 cd <仓库目录>
 ```
 
 ### 2. 安装前端依赖
+
+Windows PowerShell：
+
+```powershell
+npm install
+```
+
+macOS / Linux：
 
 ```bash
 npm install
@@ -62,6 +178,14 @@ npm install
 ### 3. 启动后端
 
 项目根目录执行：
+
+Windows PowerShell：
+
+```powershell
+npm run api:start
+```
+
+macOS / Linux：
 
 ```bash
 npm run api:start
@@ -82,6 +206,14 @@ http://localhost:8080
 ### 4. 启动前端
 
 新开一个终端，在项目根目录执行：
+
+Windows PowerShell：
+
+```powershell
+npm run dev
+```
+
+macOS / Linux：
 
 ```bash
 npm run dev
@@ -128,7 +260,21 @@ http://localhost:5173
 
 数据库文件默认不提交到 GitHub，本地首次启动会自动生成。
 
-如果你想重置本地数据库，删除文件后重新启动后端即可：
+如果你想重置本地数据库，推荐直接执行跨平台脚本：
+
+```bash
+npm run api:reset-db
+npm run api:start
+```
+
+Windows PowerShell 也可以手动执行：
+
+```powershell
+Remove-Item .\\api\\data\\media_center.db -Force
+npm run api:start
+```
+
+macOS / Linux 也可以手动执行：
 
 ```bash
 rm -f api/data/media_center.db
@@ -146,6 +292,9 @@ npm run api:compile
 
 # 启动后端
 npm run api:start
+
+# 重置数据库
+npm run api:reset-db
 
 # 前端类型检查
 npm run check
@@ -181,7 +330,13 @@ npm run build
 
 说明本机已有其他服务占用了后端端口。先关闭占用进程，再重新启动后端。
 
-Linux / macOS 可先检查：
+Windows PowerShell 可先检查：
+
+```powershell
+Get-NetTCPConnection -LocalPort 8080
+```
+
+macOS / Linux 可先检查：
 
 ```bash
 ss -ltnp '( sport = :8080 )'
@@ -197,23 +352,29 @@ npm run dev
 
 ### 4. 数据库想重新初始化
 
-执行：
+推荐直接执行：
 
 ```bash
-rm -f api/data/media_center.db
+npm run api:reset-db
 npm run api:start
 ```
 
 ### 5. Windows 能不能运行
 
-可以，但当前后端编译脚本更适合：
+可以。
 
-- `WSL`
-- `Git Bash`
-- `macOS`
-- `Linux`
+当前仓库已经把后端编译脚本改成了跨平台版本，`Windows PowerShell`、`macOS`、`Linux` 都可以直接执行：
 
-如果是原生 Windows CMD / PowerShell，建议优先在 `WSL` 中运行。
+```powershell
+npm run api:start
+```
+
+如果你在 Windows 上运行，建议优先使用：
+
+- `PowerShell`
+- `Windows Terminal`
+
+不建议优先使用过旧的 `cmd.exe` 环境。
 
 ## GitHub 使用建议
 

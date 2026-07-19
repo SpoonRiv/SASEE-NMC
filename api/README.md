@@ -1,6 +1,6 @@
 # 学生工作新闻媒体中心后端 Demo
 
-当前沙箱无法访问 Maven Central，因此这版后端使用 `JDK 21+` 自带的 `HttpServer` 实现零依赖 Java API demo，并通过系统内置 `sqlite3` 命令维护 `SQLite` 数据库，用于先固定接口形状和联调方式。
+当前沙箱无法访问 Maven Central，因此这版后端使用 `JDK 21+` 自带的 `HttpServer` 实现零依赖 Java API demo，并通过本机 `sqlite3` 命令维护 `SQLite` 数据库，用于先固定接口形状和联调方式。
 
 ## 启动方式
 
@@ -10,11 +10,21 @@
 npm run api:start
 ```
 
-或手动执行：
+`npm run api:start` 会先执行跨平台的 Java 编译脚本，再启动后端。
+
+如果你确实需要手动执行：
+
+Windows PowerShell：
+
+```powershell
+node .\scripts\compile-api.mjs
+java -cp api/out com.trae.mediacenter.MediaCenterApplication
+```
+
+macOS / Linux：
 
 ```bash
-mkdir -p api/out
-javac --release 21 -d api/out $(find api/src/main/java -name '*.java')
+node ./scripts/compile-api.mjs
 java -cp api/out com.trae.mediacenter.MediaCenterApplication
 ```
 
@@ -39,13 +49,20 @@ http://localhost:5173
 
 前端会通过 Vite 代理把 `/api` 请求转发到 `http://localhost:8080`。
 
+## 环境要求
+
+- `Node.js 20+`
+- `npm 10+`
+- `JDK 21`
+- `sqlite3`
+
 ## SQLite 数据库
 
 - 数据库文件：`api/data/media_center.db`
 - 初始化脚本：`api/data/init_media_center.sql`
 - 当前成员、账号、组别关系已改为从 `SQLite` 读取，不再使用 `CSV`
 - 首次启动时如果数据库不存在，会自动根据初始化脚本建库并导入脱敏后的演示数据
-- 如果想重置数据库，可删除 `api/data/media_center.db` 后重新启动后端
+- 如果想重置数据库，推荐执行 `npm run api:reset-db`
 
 ## 已实现接口
 
@@ -72,4 +89,4 @@ http://localhost:5173
 
 - `8080` 端口被占用：先关闭已有服务，再执行 `npm run api:start`
 - 登录失败：确认账号输入的是姓名或学号，初始密码为 `123456`
-- 数据库想重新初始化：执行 `rm -f api/data/media_center.db && npm run api:start`
+- 数据库想重新初始化：执行 `npm run api:reset-db && npm run api:start`
