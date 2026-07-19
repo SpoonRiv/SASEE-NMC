@@ -1,0 +1,25 @@
+<script setup lang="ts">
+const props = defineProps<{
+  label: string
+}>()
+
+const toneMap: Record<string, string> = {
+  待分配: 'bg-slate-500/12 text-slate-700 ring-slate-400/20 dark:text-slate-200',
+  进行中: 'bg-sky-500/12 text-sky-700 ring-sky-400/20 dark:text-sky-200',
+  审核修改中: 'bg-amber-500/14 text-amber-700 ring-amber-400/24 dark:text-amber-200',
+  待填报工时: 'bg-violet-500/14 text-violet-700 ring-violet-400/24 dark:text-violet-200',
+  待整理归档: 'bg-cyan-500/14 text-cyan-700 ring-cyan-400/24 dark:text-cyan-200',
+  已完成: 'bg-emerald-500/14 text-emerald-700 ring-emerald-400/24 dark:text-emerald-200',
+  已通过: 'bg-emerald-500/14 text-emerald-700 ring-emerald-400/24 dark:text-emerald-200',
+  已驳回: 'bg-rose-500/14 text-rose-700 ring-rose-400/24 dark:text-rose-200',
+}
+</script>
+
+<template>
+  <span
+    class="inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ring-1"
+    :class="toneMap[props.label] ?? 'bg-slate-800/80 text-slate-200 ring-slate-700'"
+  >
+    {{ props.label }}
+  </span>
+</template>
