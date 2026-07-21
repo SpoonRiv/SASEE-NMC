@@ -36,8 +36,10 @@ import java.util.Objects;
 
 public class DemoDataService {
 
-    private static final Path SQLITE_DB_PATH = Path.of("api", "data", "media_center.db");
-    private static final Path INIT_SQL_PATH = Path.of("api", "data", "init_media_center.sql");
+    private static final Path SQLITE_DB_PATH = Path.of("api", "database", "sqlite", "media_center.db");
+    private static final Path SCHEMA_SQL_PATH = Path.of("api", "database", "schema.sql");
+    private static final Path USERS_PERMISSIONS_SQL_PATH = Path.of("api", "database", "seeds", "users_permissions.sql");
+    private static final Path CALENDAR_SEED_SQL_PATH = Path.of("api", "database", "seeds", "calendar_entries.sql");
     private static final List<String> WORK_GROUP_ORDER = List.of("新闻组", "摄影组", "设计组");
 
     private List<IdentityAccount> identityAccounts = List.of();
@@ -321,24 +323,14 @@ public class DemoDataService {
         );
     }
 
+    /** 初始化 SQLite 目录、表结构与演示种子数据。 */
     private void ensureDatabase() {
         try {
             Files.createDirectories(SQLITE_DB_PATH.getParent());
-            boolean needsInit = !Files.exists(SQLITE_DB_PATH);
-            if (!needsInit) {
-                String tableCount = runScalarQuery("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users';");
-                needsInit = !"1".equals(tableCount);
-            }
-            if (!needsInit) {
-                String userCount = runScalarQuery("SELECT COUNT(*) FROM users;");
-                needsInit = "0".equals(userCount);
-            }
-            if (needsInit) {
-                applySqlScript(Files.readString(INIT_SQL_PATH, StandardCharsets.UTF_8));
-            }
+            applySqlFile(SCHEMA_SQL_PATH);
             ensureUserIdentityTagColumn();
-            ensureDemoReferenceData();
-            ensureCalendarTableInitialized();
+            applySqlFile(USERS_PERMISSIONS_SQL_PATH);
+            applySqlFile(CALENDAR_SEED_SQL_PATH);
         } catch (IOException exception) {
             throw new IllegalStateException("初始化 SQLite 数据库失败", exception);
         }
@@ -432,76 +424,6 @@ public class DemoDataService {
                 return new WorkGroup(groupId, groupName, columns[2], managerNames, leaderName, memberCount);
             })
             .toList();
-    }
-
-    /** 确保宣传日历表存在，并为旧库补充默认演示数据。 */
-    private void ensureCalendarTableInitialized() {
-        applySqlScript("""
-            CREATE TABLE IF NOT EXISTS calendar_entries (
-                id INTEGER PRIMARY KEY,
-                publish_date TEXT NOT NULL,
-                activity_title TEXT NOT NULL,
-                task_name TEXT NOT NULL,
-                group_name TEXT NOT NULL,
-                owner_name TEXT NOT NULL,
-                assignee_name TEXT NOT NULL,
-                status TEXT NOT NULL,
-                published_by TEXT NOT NULL,
-                published_by_role TEXT NOT NULL,
-                updated_by TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            DELETE FROM calendar_entries;
-            INSERT INTO calendar_entries (
-                id, publish_date, activity_title, task_name, group_name, owner_name, assignee_name, status,
-                published_by, published_by_role, updated_by, updated_at
-            ) VALUES
-                (1001, '2026-09-18', '学院品牌活动专题宣传', '学院品牌活动新闻稿统稿', '新闻组', '演示组长01', '演示成员02', '进行中', '演示辅导员', 'COUNSELOR', '演示主席', '2026-09-17 09:00'),
-                (1002, '2026-09-18', '学院品牌活动专题宣传', '活动摄影直播图整理', '摄影组', '演示组长01', '演示成员01', '审核修改中', '演示主席', 'MINISTER', '演示组长01', '2026-09-18 11:20'),
-                (1003, '2026-09-23', '新生季专题推送', '迎新主题海报版式设计', '设计组', '演示组长01', '演示成员02', '待填报工时', '演示辅导员', 'COUNSELOR', '演示主席', '2026-09-22 09:00'),
-                (1004, '2026-09-24', '学院品牌活动专题宣传', '讲座现场补拍选图', '摄影组', '演示组长01', '演示成员02', '待整理归档', '演示主席', 'MINISTER', '演示组长01', '2026-09-24 10:30'),
-                (1005, '2026-09-25', '新生季专题推送', '宣传图文封面复核', '设计组', '演示主席', '演示成员01', '审核修改中', '演示辅导员', 'COUNSELOR', '演示主席', '2026-09-24 18:00');
-            """);
-    }
-
-    /** 固定演示环境的账号与工作组为 5 人闭环，避免旧库残留账号影响登录测试。 */
-    private void ensureDemoReferenceData() {
-        applySqlScript("""
-            DELETE FROM managed_groups;
-            DELETE FROM user_groups;
-            DELETE FROM users;
-            DELETE FROM work_groups;
-
-            INSERT INTO work_groups (id, name, organization) VALUES
-                (1, '新闻组', '本科学生会'),
-                (2, '摄影组', '本科学生会'),
-                (6, '设计组', '本科学生会');
-
-            INSERT INTO users (id, name, student_no, login_name, password_hash, phone, role, post_name, identity_tag, organization, status) VALUES
-                (1, '演示辅导员', 'DEMO0001', 'DEMO0001', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000001', 'COUNSELOR', '辅导员', '辅导员', '学院学生工作', 'ACTIVE'),
-                (2, '演示主席', 'DEMO0002', 'DEMO0002', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000002', 'MINISTER', '本科学生会主席', '主席', '本科学生会', 'ACTIVE'),
-                (5, '演示组长01', 'DEMO0005', 'DEMO0005', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000005', 'LEADER', '宣传组长', '组长', '本科学生会', 'ACTIVE'),
-                (6, '演示成员01', 'DEMO0006', 'DEMO0006', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000006', 'CORE_MEMBER', '骨干', '骨干', '本科学生会', 'ACTIVE'),
-                (14, '演示成员02', 'DEMO0014', 'DEMO0014', '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92', '13800000014', 'CORE_MEMBER', '骨干', '骨干', '本科学生会', 'ACTIVE');
-
-            INSERT INTO managed_groups (user_id, group_name, sort_order) VALUES
-                (1, '本科学生会', 1),
-                (2, '新闻组', 1),
-                (2, '摄影组', 2),
-                (2, '设计组', 3),
-                (5, '新闻组', 1),
-                (5, '摄影组', 2),
-                (5, '设计组', 3);
-
-            INSERT INTO user_groups (user_id, group_id) VALUES
-                (5, 1),
-                (5, 2),
-                (5, 6),
-                (6, 1),
-                (6, 2),
-                (14, 1),
-                (14, 6);
-            """);
     }
 
     /** 从 SQLite 加载宣传日历条目。 */
@@ -694,6 +616,11 @@ public class DemoDataService {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("执行 SQLite 初始化脚本失败", exception);
         }
+    }
+
+    /** 读取指定 SQL 文件并写入当前 SQLite 数据库。 */
+    private void applySqlFile(Path sqlFilePath) throws IOException {
+        applySqlScript(Files.readString(sqlFilePath, StandardCharsets.UTF_8));
     }
 
     private List<String> runQuery(String sql) {

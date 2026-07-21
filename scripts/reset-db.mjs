@@ -1,7 +1,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const dbPath = resolve('.', 'api', 'data', 'media_center.db')
+const dbPath = resolve('.', 'api', 'database', 'sqlite', 'media_center.db')
 
 if (existsSync(dbPath)) {
   rmSync(dbPath, { force: true })

@@ -58,10 +58,12 @@ http://localhost:5173
 
 ## SQLite 数据库
 
-- 数据库文件：`api/data/media_center.db`
-- 初始化脚本：`api/data/init_media_center.sql`
+- 数据库文件：`api/database/sqlite/media_center.db`
+- 表结构：`api/database/schema.sql`
+- 管理人员名单及权限：`api/database/seeds/users_permissions.sql`
+- 宣传日历：`api/database/seeds/calendar_entries.sql`
 - 当前成员、账号、组别关系已改为从 `SQLite` 读取，不再使用 `CSV`
-- 首次启动时如果数据库不存在，会自动根据初始化脚本建库并导入脱敏后的演示数据
+- 启动后端时会自动同步表结构和演示种子数据
 - 如果想重置数据库，推荐执行 `npm run api:reset-db`
 
 ## 已实现接口

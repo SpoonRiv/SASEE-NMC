@@ -7,25 +7,35 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
+# Frontend dependencies and build outputs
+node_modules/
+dist/
+dist-ssr/
 *.local
 
-# Editor directories and files
+# Backend build outputs
+/api/out/
+/api/target/
+*.class
+
+# Local runtime data
+/api/database/sqlite/
+/api/data/
+
+# Editor and system files
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
-/.VSCodeCounter
+/.VSCodeCounter/
+/.trae/
 
-# Local database
-/api/data/media_center.db
-/api/out
-/.trae
+# Local export files
 /自动化新闻媒体中心.xlsx
