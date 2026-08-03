@@ -1,4 +1,4 @@
-package com.trae.mediacenter.model;
+package org.sasee.nmc.model;
 
 import java.util.List;
 
@@ -24,7 +24,8 @@ public final class ApiModels {
         String identityTag,
         String organization,
         List<String> managedGroups,
-        List<Long> groupIds
+        List<Long> groupIds,
+        List<String> menuPermissions
     ) {
     }
 
@@ -168,17 +169,7 @@ public final class ApiModels {
     public record WorkHourReviewRequest(String status, String comment) {
     }
 
-    public record CalendarEntryUpsertRequest(
-        String publishDate,
-        String activityTitle,
-        String taskName,
-        String groupName,
-        String ownerName,
-        String assigneeName,
-        String status,
-        String operatorName,
-        String operatorRole
-    ) {
+    public record PublishTaskResult(Task task, CalendarEntry calendarEntry) {
     }
 
     public record ApiResponse<T>(boolean success, T data) {

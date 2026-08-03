@@ -1,13 +1,16 @@
 import type {
   ApiEnvelope,
   BootstrapPayload,
-  CalendarEntry,
   LoginResponse,
+  MenuPermissionCode,
+  PublishTaskInput,
+  PublishTaskResult,
   Task,
   TaskStatus,
+  User,
   WorkHourRecord,
   WorkHourStatus,
-} from '@/types/demo'
+} from '@/types/domain'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -18,11 +21,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   })
 
+  const json = (await response.json()) as ApiEnvelope<T>
   if (!response.ok) {
-    throw new Error(`请求失败：${response.status}`)
+    const errorData = json.data as { message?: string } | undefined
+    throw new Error(errorData?.message || `请求失败：${response.status}`)
   }
 
-  const json = (await response.json()) as ApiEnvelope<T>
   return json.data
 }
 
@@ -44,6 +48,27 @@ export function patchTaskStatus(taskId: number, status: TaskStatus) {
   })
 }
 
+export function publishTaskApi(payload: PublishTaskInput & { operatorId: number }) {
+  return request<PublishTaskResult>('/api/tasks/publish', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateUserMenuPermissionsApi(
+  userId: number,
+  permissionCodes: MenuPermissionCode[],
+  operatorId: number,
+) {
+  return request<User>(`/api/users/${userId}/permissions`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      permissionCodes: permissionCodes.join('|'),
+      operatorId,
+    }),
+  })
+}
+
 export function reviewWorkHourApi(recordId: number, status: WorkHourStatus, comment: string) {
   return request<WorkHourRecord>(`/api/workhours/${recordId}/review`, {
     method: 'PATCH',
@@ -56,44 +81,5 @@ export function updateWorkHourApi(recordId: number, hours: number, comment: stri
   return request<WorkHourRecord>(`/api/workhours/${recordId}`, {
     method: 'PATCH',
     body: JSON.stringify({ hours: String(hours), comment }),
-  })
-}
-
-/** 创建宣传日历条目。 */
-export function createCalendarEntryApi(payload: {
-  publishDate: string
-  activityTitle: string
-  taskName: string
-  groupName: string
-  ownerName: string
-  assigneeName: string
-  status: TaskStatus
-  operatorName: string
-  operatorRole: string
-}) {
-  return request<CalendarEntry>('/api/calendar', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
-/** 更新宣传日历条目。 */
-export function updateCalendarEntryApi(
-  entryId: number,
-  payload: {
-    publishDate: string
-    activityTitle: string
-    taskName: string
-    groupName: string
-    ownerName: string
-    assigneeName: string
-    status: TaskStatus
-    operatorName: string
-    operatorRole: string
-  },
-) {
-  return request<CalendarEntry>(`/api/calendar/${entryId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
   })
 }

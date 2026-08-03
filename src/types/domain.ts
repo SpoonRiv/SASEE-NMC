@@ -1,5 +1,15 @@
 export type UserRole = 'COUNSELOR' | 'MINISTER' | 'LEADER' | 'CORE_MEMBER'
 
+export type MenuPermissionCode =
+  | 'ORGANIZATION'
+  | 'ACTIVITIES'
+  | 'CALENDAR'
+  | 'PUBLISH_TASK'
+  | 'TASKS'
+  | 'WORKHOURS'
+  | 'REPORTS'
+  | 'SETTINGS'
+
 export type TaskStatus =
   | '待分配'
   | '进行中'
@@ -9,12 +19,6 @@ export type TaskStatus =
   | '已完成'
 
 export type WorkHourStatus = '待审核' | '已通过' | '已驳回'
-
-export interface NavItem {
-  label: string
-  path: string
-  icon: string
-}
 
 export interface User {
   id: number
@@ -28,6 +32,7 @@ export interface User {
   organization: string
   managedGroups: string[]
   groupIds: number[]
+  menuPermissions: MenuPermissionCode[]
 }
 
 export interface WorkGroup {
@@ -80,6 +85,23 @@ export interface CalendarEntry {
   publishedByRole: UserRole
   updatedBy: string
   updatedAt: string
+}
+
+export interface PublishTaskInput {
+  publishDate: string
+  activityId: number
+  taskName: string
+  taskType: string
+  groupName: string
+  assigneeName: string
+  reviewerName: string
+  deadline: string
+  priority: Task['priority']
+}
+
+export interface PublishTaskResult {
+  task: Task
+  calendarEntry: CalendarEntry
 }
 
 export interface Submission {

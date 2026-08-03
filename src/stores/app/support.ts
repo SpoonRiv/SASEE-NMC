@@ -1,0 +1,240 @@
+import { workflowStates as mockWorkflowStates } from '@/mocks/demoData'
+import type {
+  DashboardMetric,
+  MenuPermissionCode,
+  ReportItem,
+  Task,
+  TaskStatus,
+  User,
+  WorkHourRecord,
+  WorkflowState,
+} from '@/types/domain'
+
+export interface RoleCapabilities {
+  canPublishTask: boolean
+  canAssignGroup: boolean
+  canAssignMember: boolean
+  canReviewWorkHours: boolean
+  canSubmitWorkHours: boolean
+  canArchiveTasks: boolean
+  canManageProgress: boolean
+  canViewOrganization: boolean
+  canViewReports: boolean
+  canViewSettings: boolean
+}
+
+export const MENU_PERMISSION_OPTIONS: Array<{
+  code: MenuPermissionCode
+  label: string
+  description: string
+}> = [
+  { code: 'ORGANIZATION', label: '组织权限', description: '查看成员信息与个人菜单权限' },
+  { code: 'ACTIVITIES', label: '活动管理', description: '查看活动台账与宣传拆分' },
+  { code: 'CALENDAR', label: '宣传日历', description: '预览全员共享的宣传排期' },
+  { code: 'PUBLISH_TASK', label: '发布任务', description: '发布任务并同步到宣传日历' },
+  { code: 'TASKS', label: '任务中心', description: '查看和推进任务执行流程' },
+  { code: 'WORKHOURS', label: '工时管理', description: '查看、填报或审核任务工时' },
+  { code: 'REPORTS', label: '统计报表', description: '查看任务与工作量统计' },
+  { code: 'SETTINGS', label: '流程配置', description: '查看流程节点和业务规则' },
+]
+
+export function getDefaultMenuPermissions(role: User['role']): MenuPermissionCode[] {
+  switch (role) {
+    case 'COUNSELOR':
+      return MENU_PERMISSION_OPTIONS.map((item) => item.code)
+    case 'MINISTER':
+      return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'TASKS', 'WORKHOURS', 'REPORTS']
+    case 'LEADER':
+    case 'CORE_MEMBER':
+      return ['CALENDAR', 'TASKS', 'WORKHOURS']
+    default:
+      return ['CALENDAR', 'TASKS']
+  }
+}
+
+const defaultWorkflowStates: WorkflowState[] = mockWorkflowStates.map(({ code, desc }) => ({
+  code,
+  desc,
+}))
+
+const legacyStatusMap: Record<string, TaskStatus> = {
+  待分配: '待分配',
+  进行中: '进行中',
+  待审核: '审核修改中',
+  打回修改: '审核修改中',
+  审核修改中: '审核修改中',
+  待填工时: '待填报工时',
+  待填报工时: '待填报工时',
+  待整理归档: '待整理归档',
+  已归档: '已完成',
+  已完成: '已完成',
+}
+
+function normalizeTaskStatus(status: string): TaskStatus {
+  return legacyStatusMap[status] ?? '进行中'
+}
+
+/** 将身份标签归一为最多 3 个字的展示文案。 */
+function normalizeIdentityTag(identityTag: string | undefined, role: User['role'], postName: string) {
+  const normalized = identityTag?.trim()
+  if (normalized) {
+    return normalized.slice(0, 3)
+  }
+  if (role === 'COUNSELOR') {
+    return '辅导员'
+  }
+  if (role === 'MINISTER') {
+    return postName.includes('主席') ? '主席' : '部长'
+  }
+  if (role === 'LEADER') {
+    return '组长'
+  }
+  return '骨干'
+}
+
+export function normalizeTask(task: Task): Task {
+  return {
+    ...task,
+    status: normalizeTaskStatus(task.status),
+  }
+}
+
+export function normalizeUser(user: User): User {
+  return {
+    ...user,
+    identityTag: normalizeIdentityTag(user.identityTag, user.role, user.postName),
+    phone: user.phone || '待补充',
+    managedGroups: user.managedGroups ?? [],
+    groupIds: user.groupIds ?? [],
+    menuPermissions: user.menuPermissions?.length
+      ? [...new Set<MenuPermissionCode>(['CALENDAR', ...user.menuPermissions])]
+      : getDefaultMenuPermissions(user.role),
+  }
+}
+
+export function normalizeWorkflowStates(items: WorkflowState[]): WorkflowState[] {
+  if (!items.length) {
+    return [...defaultWorkflowStates]
+  }
+
+  const seen = new Set<TaskStatus>()
+  const normalized = items
+    .map((item) => ({
+      code: normalizeTaskStatus(item.code),
+      desc: item.desc,
+    }))
+    .filter((item) => {
+      if (seen.has(item.code)) {
+        return false
+      }
+      seen.add(item.code)
+      return true
+    })
+
+  return normalized.length ? normalized : [...defaultWorkflowStates]
+}
+
+export function buildTaskStatusBoard(items: Task[]): ReportItem[] {
+  const order: TaskStatus[] = ['待分配', '进行中', '审核修改中', '待填报工时', '待整理归档', '已完成']
+  return order.map((status) => ({
+    label: status,
+    value: items.filter((item) => item.status === status).length,
+  }))
+}
+
+export function buildGroupWorkload(items: Task[]): ReportItem[] {
+  return Object.entries(
+    items.reduce<Record<string, number>>((accumulator, item) => {
+      accumulator[item.groupName] = (accumulator[item.groupName] ?? 0) + 1
+      return accumulator
+    }, {}),
+  )
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 5)
+    .map(([label, value]) => ({ label, value }))
+}
+
+export function buildDashboardMetrics(
+  items: Task[],
+  workHourItems: WorkHourRecord[],
+): DashboardMetric[] {
+  return [
+    {
+      label: '全部任务',
+      value: String(items.length),
+      trend: '覆盖当前活动周期内的全部任务',
+    },
+    {
+      label: '进行中任务',
+      value: String(items.filter((item) => item.status === '进行中').length),
+      trend: '正在由工作组和成员推进',
+    },
+    {
+      label: '待整理归档',
+      value: String(items.filter((item) => item.status === '待整理归档').length),
+      trend: '等待补齐发布链接或成果材料',
+    },
+    {
+      label: '待审工时',
+      value: String(workHourItems.filter((item) => item.reviewStatus === '待审核').length),
+      trend: '审核后纳入成员工作量统计',
+    },
+  ]
+}
+
+export function getRoleCapabilities(role?: User['role']): RoleCapabilities {
+  switch (role) {
+    case 'COUNSELOR':
+      return {
+        canPublishTask: true,
+        canAssignGroup: false,
+        canAssignMember: false,
+        canReviewWorkHours: true,
+        canSubmitWorkHours: false,
+        canArchiveTasks: false,
+        canManageProgress: false,
+        canViewOrganization: true,
+        canViewReports: true,
+        canViewSettings: true,
+      }
+    case 'MINISTER':
+      return {
+        canPublishTask: false,
+        canAssignGroup: true,
+        canAssignMember: true,
+        canReviewWorkHours: true,
+        canSubmitWorkHours: true,
+        canArchiveTasks: true,
+        canManageProgress: true,
+        canViewOrganization: true,
+        canViewReports: true,
+        canViewSettings: false,
+      }
+    case 'LEADER':
+      return {
+        canPublishTask: false,
+        canAssignGroup: false,
+        canAssignMember: true,
+        canReviewWorkHours: false,
+        canSubmitWorkHours: true,
+        canArchiveTasks: false,
+        canManageProgress: true,
+        canViewOrganization: false,
+        canViewReports: false,
+        canViewSettings: false,
+      }
+    default:
+      return {
+        canPublishTask: false,
+        canAssignGroup: false,
+        canAssignMember: false,
+        canReviewWorkHours: false,
+        canSubmitWorkHours: true,
+        canArchiveTasks: false,
+        canManageProgress: true,
+        canViewOrganization: false,
+        canViewReports: false,
+        canViewSettings: false,
+      }
+  }
+}

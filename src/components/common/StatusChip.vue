@@ -17,7 +17,7 @@ const toneMap: Record<string, string> = {
 
 <template>
   <span
-    class="inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ring-1"
+    class="inline-flex shrink-0 items-center rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap ring-1"
     :class="toneMap[props.label] ?? 'bg-slate-800/80 text-slate-200 ring-slate-700'"
   >
     {{ props.label }}

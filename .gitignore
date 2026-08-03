@@ -13,6 +13,14 @@ dist/
 dist-ssr/
 *.local
 
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+
 # Backend build outputs
 /api/out/
 /api/target/
@@ -20,7 +28,7 @@ dist-ssr/
 
 # Local runtime data
 /api/database/sqlite/
-/api/data/
+/api/database/backups/
 
 # Editor and system files
 .vscode/*
@@ -36,6 +44,11 @@ Desktop.ini
 *.sw?
 /.VSCodeCounter/
 /.trae/
+/.uploads/
 
 # Local export files
 /自动化新闻媒体中心.xlsx
+/outputs/
+
+# Runtime uploads
+/uploads/

@@ -1,4 +1,4 @@
-package com.trae.mediacenter;
+package org.sasee.nmc;
 
 import java.lang.reflect.RecordComponent;
 import java.util.Collection;

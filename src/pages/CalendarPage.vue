@@ -1,197 +1,215 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
-import PanelCard from '@/components/common/PanelCard.vue'
+import { computed, ref } from 'vue'
+import { RotateCcw, Search } from '@lucide/vue'
+import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
-import type { CalendarEntry, TaskStatus } from '@/types/demo'
+import type { CalendarEntry, TaskStatus } from '@/types/domain'
 
 const store = useAppStore()
-const editingId = ref<number | null>(null)
-const submitting = ref(false)
-const canManageCalendar = computed(() => store.roleCapabilities.canManageCalendar)
-const calendarRows = computed<CalendarEntry[]>(() =>
-  [...store.calendarEntries].sort((left, right) => left.publishDate.localeCompare(right.publishDate)),
-)
-const workflowOptions = computed<TaskStatus[]>(() => store.workflowStates.map((item) => item.code))
-const form = reactive({
-  publishDate: '',
-  activityTitle: '',
-  taskName: '',
-  groupName: '',
-  ownerName: '',
-  assigneeName: '',
-  status: '进行中' as TaskStatus,
+const keyword = ref('')
+const month = ref('')
+const status = ref<TaskStatus | ''>('')
+
+const statusOptions = computed<TaskStatus[]>(() => {
+  const values = new Set<TaskStatus>(store.workflowStates.map((item) => item.code))
+  store.calendarEntries.forEach((item) => values.add(item.status))
+  return [...values]
 })
 
-/** 重置宣传日历表单。 */
-function resetForm() {
-  editingId.value = null
-  form.publishDate = ''
-  form.activityTitle = ''
-  form.taskName = ''
-  form.groupName = ''
-  form.ownerName = ''
-  form.assigneeName = ''
-  form.status = workflowOptions.value[0] ?? '进行中'
-}
+const calendarRows = computed<CalendarEntry[]>(() => {
+  const normalizedKeyword = keyword.value.trim().toLocaleLowerCase()
 
-/** 将指定条目加载到表单中进行编辑。 */
-function startEdit(entry: CalendarEntry) {
-  editingId.value = entry.id
-  form.publishDate = entry.publishDate
-  form.activityTitle = entry.activityTitle
-  form.taskName = entry.taskName
-  form.groupName = entry.groupName
-  form.ownerName = entry.ownerName
-  form.assigneeName = entry.assigneeName
-  form.status = entry.status
-}
+  return [...store.calendarEntries]
+    .filter((entry) => {
+      const matchesMonth = !month.value || entry.publishDate.startsWith(month.value)
+      const matchesStatus = !status.value || entry.status === status.value
+      const matchesKeyword =
+        !normalizedKeyword ||
+        [
+          entry.activityTitle,
+          entry.taskName,
+          entry.groupName,
+          entry.ownerName,
+          entry.assigneeName,
+        ].some((value) => value.toLocaleLowerCase().includes(normalizedKeyword))
 
-/** 提交宣传日历表单到 store。 */
-async function submitForm() {
-  if (!form.publishDate || !form.activityTitle || !form.taskName || !form.groupName || !form.ownerName || !form.assigneeName) {
-    return
-  }
-  submitting.value = true
-  try {
-    if (editingId.value === null) {
-      await store.createCalendarEntry({ ...form })
-    } else {
-      await store.updateCalendarEntry(editingId.value, { ...form })
-    }
-    resetForm()
-  } finally {
-    submitting.value = false
-  }
-}
+      return matchesMonth && matchesStatus && matchesKeyword
+    })
+    .sort((left, right) => {
+      const dateOrder = left.publishDate.localeCompare(right.publishDate)
+      return dateOrder || left.id - right.id
+    })
+})
 
-/** 返回表格右上角展示的任务总数文案。 */
-function getCalendarSummary() {
-  return `共 ${calendarRows.value.length} 项任务`
+const hasActiveFilters = computed(() => Boolean(keyword.value.trim() || month.value || status.value))
+
+function resetFilters() {
+  keyword.value = ''
+  month.value = ''
+  status.value = ''
 }
 </script>
 
 <template>
-  <div class="space-y-6">
-    <PanelCard
-      v-if="canManageCalendar"
-      :title="editingId === null ? '发布宣传日历' : '修改宣传日历'"
-      subtitle="仅辅导员和主席部长可维护，数据写入数据库，其他身份默认只读查看"
-    >
-      <form
-        class="grid gap-4 md:grid-cols-2 xl:grid-cols-4"
-        @submit.prevent="submitForm"
-      >
-        <label class="space-y-2">
-          <span class="app-text-muted text-sm">预计发布时间</span>
-          <input
-            v-model="form.publishDate"
-            type="date"
-            class="app-input h-12 w-full rounded-2xl px-4"
-          >
-        </label>
-        <label class="space-y-2">
-          <span class="app-text-muted text-sm">所属活动</span>
-          <input
-            v-model="form.activityTitle"
-            type="text"
-            class="app-input h-12 w-full rounded-2xl px-4"
-            placeholder="例如：学院品牌活动专题宣传"
-          >
-        </label>
-        <label class="space-y-2">
-          <span class="app-text-muted text-sm">工作任务</span>
-          <input
-            v-model="form.taskName"
-            type="text"
-            class="app-input h-12 w-full rounded-2xl px-4"
-            placeholder="例如：活动摄影直播图整理"
-          >
-        </label>
-        <label class="space-y-2">
-          <span class="app-text-muted text-sm">工作组</span>
-          <input
-            v-model="form.groupName"
-            type="text"
-            class="app-input h-12 w-full rounded-2xl px-4"
-            placeholder="例如：摄影组"
-          >
-        </label>
-        <label class="space-y-2">
-          <span class="app-text-muted text-sm">负责人</span>
-          <input
-            v-model="form.ownerName"
-            type="text"
-            class="app-input h-12 w-full rounded-2xl px-4"
-            placeholder="例如：演示主席"
-          >
-        </label>
-        <label class="space-y-2">
-          <span class="app-text-muted text-sm">执行人</span>
-          <input
-            v-model="form.assigneeName"
-            type="text"
-            class="app-input h-12 w-full rounded-2xl px-4"
-            placeholder="例如：演示成员01"
-          >
-        </label>
-        <label class="space-y-2">
-          <span class="app-text-muted text-sm">当前阶段</span>
-          <select
-            v-model="form.status"
-            class="app-input h-12 w-full rounded-2xl px-4"
-          >
-            <option
-              v-for="option in workflowOptions"
-              :key="option"
-              :value="option"
-            >
-              {{ option }}
-            </option>
-          </select>
-        </label>
-        <div class="flex items-end gap-3">
-          <button
-            type="submit"
-            class="btn-primary h-12 rounded-2xl px-5"
-            :disabled="submitting"
-          >
-            {{ submitting ? '保存中...' : editingId === null ? '发布日历' : '保存修改' }}
-          </button>
-          <button
-            v-if="editingId !== null"
-            type="button"
-            class="btn-secondary h-12 rounded-2xl px-5"
-            @click="resetForm"
-          >
-            取消编辑
-          </button>
-        </div>
-      </form>
-    </PanelCard>
-
-    <PanelCard
+  <div>
+    <PageHeader
+      eyebrow="宣传协同"
       title="宣传日历"
-      subtitle="所有身份均可查看，辅导员和主席部长负责发布与维护，数据由数据库统一管理"
+      subtitle="面向所有成员的共享只读日程，统一查看宣传任务的发布时间与当前进度。"
     >
-      <template #action>
-        <span class="app-tag rounded-full px-3 py-1 text-xs">
-          {{ getCalendarSummary() }}
+      <template #actions>
+        <span class="app-tag inline-flex h-8 items-center rounded-md px-3 text-xs font-medium">
+          共 {{ store.calendarEntries.length }} 项
         </span>
       </template>
+    </PageHeader>
 
-      <div class="app-table-wrap">
-        <table class="app-table text-sm">
+    <section class="app-panel overflow-hidden rounded-xl">
+      <div class="border-b border-[color:var(--border-soft)] p-3 sm:p-4">
+        <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_180px_180px_auto]">
+          <label class="relative block">
+            <span class="sr-only">搜索宣传任务</span>
+            <Search
+              aria-hidden="true"
+              class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+            />
+            <input
+              v-model="keyword"
+              type="search"
+              class="app-input h-10 w-full rounded-lg pr-3 pl-9 text-sm"
+              placeholder="搜索活动、任务、工作组或成员"
+            >
+          </label>
+
+          <label>
+            <span class="sr-only">筛选发布月份</span>
+            <input
+              v-model="month"
+              type="month"
+              class="app-input h-10 w-full rounded-lg px-3 text-sm"
+              aria-label="筛选发布月份"
+            >
+          </label>
+
+          <label>
+            <span class="sr-only">筛选任务状态</span>
+            <select
+              v-model="status"
+              class="app-input h-10 w-full rounded-lg px-3 text-sm"
+              aria-label="筛选任务状态"
+            >
+              <option value="">
+                全部状态
+              </option>
+              <option
+                v-for="option in statusOptions"
+                :key="option"
+                :value="option"
+              >
+                {{ option }}
+              </option>
+            </select>
+          </label>
+
+          <button
+            type="button"
+            class="btn-secondary btn-action inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm"
+            :disabled="!hasActiveFilters"
+            @click="resetFilters"
+          >
+            <RotateCcw class="h-4 w-4" />
+            重置
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-4 py-2.5">
+        <p class="app-text-muted text-xs">
+          当前显示 {{ calendarRows.length }} 项
+        </p>
+        <p class="app-text-soft hidden text-xs sm:block">
+          只读共享视图
+        </p>
+      </div>
+
+      <div
+        v-if="calendarRows.length"
+        class="grid gap-3 p-3 md:hidden"
+      >
+        <article
+          v-for="row in calendarRows"
+          :key="row.id"
+          class="rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-4"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="app-text-soft text-xs">
+                {{ row.publishDate }}
+              </p>
+              <h2 class="mt-1 truncate text-sm font-semibold text-[color:var(--text-primary)]">
+                {{ row.taskName }}
+              </h2>
+              <p class="app-text-muted mt-1 truncate text-xs">
+                {{ row.activityTitle }}
+              </p>
+            </div>
+            <StatusChip :label="row.status" />
+          </div>
+
+          <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[color:var(--border-soft)] pt-3 text-xs">
+            <div>
+              <dt class="app-text-soft">
+                工作组
+              </dt>
+              <dd class="mt-0.5 text-[color:var(--text-primary)]">
+                {{ row.groupName }}
+              </dd>
+            </div>
+            <div>
+              <dt class="app-text-soft">
+                负责人
+              </dt>
+              <dd class="mt-0.5 text-[color:var(--text-primary)]">
+                {{ row.ownerName }}
+              </dd>
+            </div>
+            <div class="col-span-2">
+              <dt class="app-text-soft">
+                执行人
+              </dt>
+              <dd class="mt-0.5 text-[color:var(--text-primary)]">
+                {{ row.assigneeName }}
+              </dd>
+            </div>
+          </dl>
+        </article>
+      </div>
+
+      <div
+        v-if="calendarRows.length"
+        class="hidden overflow-x-auto md:block"
+      >
+        <table class="app-table min-w-[920px] text-sm">
           <thead>
             <tr>
-              <th>预计发布时间</th>
+              <th class="w-[128px]">
+                预计发布时间
+              </th>
               <th>所属活动</th>
               <th>工作任务</th>
-              <th>工作组</th>
-              <th>负责人</th>
-              <th>执行人</th>
-              <th>当前阶段</th>
-              <th v-if="canManageCalendar">维护</th>
+              <th class="w-[112px]">
+                工作组
+              </th>
+              <th class="w-[104px]">
+                负责人
+              </th>
+              <th class="w-[104px]">
+                执行人
+              </th>
+              <th class="w-[132px]">
+                当前阶段
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -199,28 +217,43 @@ function getCalendarSummary() {
               v-for="row in calendarRows"
               :key="row.id"
             >
-              <td>{{ row.publishDate }}</td>
+              <td class="whitespace-nowrap">
+                {{ row.publishDate }}
+              </td>
               <td>{{ row.activityTitle }}</td>
-              <td>{{ row.taskName }}</td>
+              <td class="font-medium text-[color:var(--text-primary)]">
+                {{ row.taskName }}
+              </td>
               <td>{{ row.groupName }}</td>
               <td>{{ row.ownerName }}</td>
               <td>{{ row.assigneeName }}</td>
               <td>
                 <StatusChip :label="row.status" />
               </td>
-              <td v-if="canManageCalendar">
-                <button
-                  type="button"
-                  class="btn-secondary h-9 rounded-xl px-3 text-xs"
-                  @click="startEdit(row)"
-                >
-                  编辑
-                </button>
-              </td>
             </tr>
           </tbody>
         </table>
       </div>
-    </PanelCard>
+
+      <div
+        v-if="!calendarRows.length"
+        class="px-4 py-14 text-center"
+      >
+        <p class="text-sm font-medium text-[color:var(--text-primary)]">
+          没有匹配的宣传任务
+        </p>
+        <p class="app-text-muted mt-1 text-xs">
+          请调整搜索条件，或重置筛选后查看全部日程。
+        </p>
+        <button
+          v-if="hasActiveFilters"
+          type="button"
+          class="btn-secondary btn-action mt-4 rounded-lg px-4 py-2 text-sm"
+          @click="resetFilters"
+        >
+          重置筛选
+        </button>
+      </div>
+    </section>
   </div>
 </template>

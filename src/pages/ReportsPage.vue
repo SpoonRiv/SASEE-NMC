@@ -1,96 +1,114 @@
 <script setup lang="ts">
-import PanelCard from '@/components/common/PanelCard.vue'
+import { computed } from 'vue'
+import PageHeader from '@/components/common/PageHeader.vue'
 import { useAppStore } from '@/stores/app'
 
 const store = useAppStore()
+const taskMax = computed(() => Math.max(...store.taskStatusBoard.map((item) => item.value), 1))
+const groupMax = computed(() => Math.max(...store.groupWorkload.map((item) => item.value), 1))
+const totalTasks = computed(() =>
+  store.taskStatusBoard.reduce((total, item) => total + item.value, 0),
+)
 
-function width(value: number) {
-  return `${Math.max(value * 5, 18)}%`
+function width(value: number, max: number) {
+  return `${Math.max((value / max) * 100, value ? 6 : 0)}%`
 }
 </script>
 
 <template>
-  <div class="space-y-6">
-    <section class="grid gap-6 lg:grid-cols-2">
-      <PanelCard
-        title="任务状态分布"
-        subtitle="用简化图形呈现当前任务流程的状态占比"
-      >
-        <div class="space-y-4">
-          <article
+  <div class="space-y-4">
+    <PageHeader
+      eyebrow="数据分析"
+      title="统计报表"
+      subtitle="集中查看任务状态、工作组负荷与当前业务规模。"
+    >
+      <template #actions>
+        <span class="app-tag rounded-md px-2.5 py-1.5 text-xs">
+          任务总量 {{ totalTasks }}
+        </span>
+      </template>
+    </PageHeader>
+
+    <section class="grid gap-4 lg:grid-cols-2">
+      <article class="app-panel overflow-hidden">
+        <header class="border-b border-[color:var(--border-soft)] px-4 py-3">
+          <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
+            任务状态分布
+          </h2>
+          <p class="app-text-muted mt-0.5 text-xs">
+            按流程节点统计当前任务数量。
+          </p>
+        </header>
+        <div class="divide-y divide-[color:var(--border-soft)]">
+          <div
             v-for="item in store.taskStatusBoard"
             :key="item.label"
-            class="space-y-2"
+            class="grid grid-cols-[112px_minmax(0,1fr)_40px] items-center gap-3 px-4 py-3"
           >
-            <div class="app-text-muted flex items-center justify-between text-sm">
-              <span>{{ item.label }}</span>
-              <span>{{ item.value }}</span>
-            </div>
-            <div class="h-3 rounded-full bg-slate-200 dark:bg-slate-800">
+            <span class="text-sm text-[color:var(--text-primary)]">{{ item.label }}</span>
+            <div class="h-2 overflow-hidden rounded-sm bg-[color:var(--surface-secondary)]">
               <div
-                class="h-full rounded-full bg-[linear-gradient(90deg,#22d3ee,#f59e0b)]"
-                :style="{ width: width(item.value) }"
+                class="h-full rounded-sm bg-[color:var(--accent)]"
+                :style="{ width: width(item.value, taskMax) }"
               />
             </div>
-          </article>
+            <strong class="text-right text-sm text-[color:var(--text-primary)]">{{ item.value }}</strong>
+          </div>
         </div>
-      </PanelCard>
+      </article>
 
-      <PanelCard
-        title="工作组负荷排行"
-        subtitle="辅助辅导员和主席部长判断分工是否均衡"
-      >
-        <div class="space-y-4">
-          <article
+      <article class="app-panel overflow-hidden">
+        <header class="border-b border-[color:var(--border-soft)] px-4 py-3">
+          <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
+            工作组负荷
+          </h2>
+          <p class="app-text-muted mt-0.5 text-xs">
+            比较各工作组承接的任务数量。
+          </p>
+        </header>
+        <div class="divide-y divide-[color:var(--border-soft)]">
+          <div
             v-for="item in store.groupWorkload"
             :key="item.label"
-            class="space-y-2"
+            class="grid grid-cols-[112px_minmax(0,1fr)_54px] items-center gap-3 px-4 py-3"
           >
-            <div class="app-text-muted flex items-center justify-between text-sm">
-              <span>{{ item.label }}</span>
-              <span>{{ item.value }} 项</span>
-            </div>
-            <div class="h-3 rounded-full bg-slate-200 dark:bg-slate-800">
+            <span class="text-sm text-[color:var(--text-primary)]">{{ item.label }}</span>
+            <div class="h-2 overflow-hidden rounded-sm bg-[color:var(--surface-secondary)]">
               <div
-                class="h-full rounded-full bg-[linear-gradient(90deg,#38bdf8,#818cf8)]"
-                :style="{ width: width(item.value) }"
+                class="h-full rounded-sm bg-sky-500"
+                :style="{ width: width(item.value, groupMax) }"
               />
             </div>
-          </article>
+            <strong class="text-right text-sm text-[color:var(--text-primary)]">{{ item.value }} 项</strong>
+          </div>
         </div>
-      </PanelCard>
+      </article>
     </section>
 
-    <PanelCard
-      title="业务观察"
-      subtitle="围绕组织、任务和成员三个维度查看当前执行情况"
-    >
-      <div class="grid gap-4 md:grid-cols-3">
-        <article class="app-card rounded-[22px] p-5">
-          <h3 class="text-base font-medium text-[color:var(--text-primary)]">
-            组织维度
+    <section class="app-panel overflow-hidden">
+      <header class="border-b border-[color:var(--border-soft)] px-4 py-3">
+        <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
+          分析维度
+        </h2>
+      </header>
+      <div class="grid md:grid-cols-3">
+        <article
+          v-for="item in [
+            { title: '组织维度', text: '按组织与工作组比较活动完成率、任务规模和资源分配。' },
+            { title: '任务维度', text: '按内容类型、流程状态和优先级统计任务推进情况。' },
+            { title: '成员维度', text: '汇总个人任务量、工时、审核状态与归档完成情况。' },
+          ]"
+          :key="item.title"
+          class="border-b border-[color:var(--border-soft)] px-4 py-4 md:border-r md:border-b-0"
+        >
+          <h3 class="text-sm font-semibold text-[color:var(--text-primary)]">
+            {{ item.title }}
           </h3>
-          <p class="app-text-muted mt-3 text-sm leading-7">
-            可按本科学生会整体、宣传一部、宣传二部和各工作组分别统计活动完成率。
-          </p>
-        </article>
-        <article class="app-card rounded-[22px] p-5">
-          <h3 class="text-base font-medium text-[color:var(--text-primary)]">
-            任务维度
-          </h3>
-          <p class="app-text-muted mt-3 text-sm leading-7">
-            支持按新闻、摄影、设计、节庆、机动、专栏等任务类型输出工作量。
-          </p>
-        </article>
-        <article class="app-card rounded-[22px] p-5">
-          <h3 class="text-base font-medium text-[color:var(--text-primary)]">
-            成员维度
-          </h3>
-          <p class="app-text-muted mt-3 text-sm leading-7">
-            可统计骨干个人任务量、工时、审核通过率和归档完成情况。
+          <p class="app-text-muted mt-1.5 text-xs leading-5">
+            {{ item.text }}
           </p>
         </article>
       </div>
-    </PanelCard>
+    </section>
   </div>
 </template>

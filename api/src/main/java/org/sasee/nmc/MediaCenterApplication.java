@@ -1,10 +1,10 @@
-package com.trae.mediacenter;
+package org.sasee.nmc;
 
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import com.trae.mediacenter.model.ApiModels.ApiResponse;
-import com.trae.mediacenter.service.DemoDataService;
+import org.sasee.nmc.model.ApiModels.ApiResponse;
+import org.sasee.nmc.service.MediaCenterService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,9 +20,9 @@ public class MediaCenterApplication {
     private static final Pattern TASK_STATUS_PATH = Pattern.compile("^/api/tasks/(\\d+)/status$");
     private static final Pattern WORK_HOUR_REVIEW_PATH = Pattern.compile("^/api/workhours/(\\d+)/review$");
     private static final Pattern WORK_HOUR_PATH = Pattern.compile("^/api/workhours/(\\d+)$");
-    private static final Pattern CALENDAR_ENTRY_PATH = Pattern.compile("^/api/calendar/(\\d+)$");
+    private static final Pattern USER_PERMISSIONS_PATH = Pattern.compile("^/api/users/(\\d+)/permissions$");
 
-    private final DemoDataService demoDataService = new DemoDataService();
+    private final MediaCenterService mediaCenterService = new MediaCenterService();
 
     public static void main(String[] args) throws IOException {
         new MediaCenterApplication().start();
@@ -50,60 +50,61 @@ public class MediaCenterApplication {
             String method = exchange.getRequestMethod();
 
             if (matches(exchange, method, path, "GET", "/api/dashboard/overview")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getDashboardOverview()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getDashboardOverview()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/dashboard/bootstrap")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getBootstrapPayload()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getBootstrapPayload()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/organizations/tree")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getOrganizationPayload()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getOrganizationPayload()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/activities")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getActivities()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getActivities()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/calendar")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getCalendarEntries()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getCalendarEntries()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/tasks")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getTasks()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getTasks()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/workhours")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getWorkHours()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getWorkHours()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/settings/workflow-states")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getWorkflowStates()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getWorkflowStates()));
                 return;
             }
             if (matches(exchange, method, path, "GET", "/api/reports/summary")) {
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.getReportsPayload()));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getReportsPayload()));
                 return;
             }
             if (matches(exchange, method, path, "POST", "/api/auth/login")) {
                 String body = readBody(exchange.getRequestBody());
                 String account = extractString(body, "account");
                 String password = extractString(body, "password");
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.login(account, password)));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.login(account, password)));
                 return;
             }
-            if (matches(exchange, method, path, "POST", "/api/calendar")) {
+            if (matches(exchange, method, path, "POST", "/api/tasks/publish")) {
                 String body = readBody(exchange.getRequestBody());
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.createCalendarEntry(
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.publishTask(
+                    extractLong(body, "activityId"),
                     extractString(body, "publishDate"),
-                    extractString(body, "activityTitle"),
                     extractString(body, "taskName"),
+                    extractString(body, "taskType"),
                     extractString(body, "groupName"),
-                    extractString(body, "ownerName"),
                     extractString(body, "assigneeName"),
-                    extractString(body, "status"),
-                    extractString(body, "operatorName"),
-                    extractString(body, "operatorRole")
+                    extractString(body, "reviewerName"),
+                    extractString(body, "deadline"),
+                    extractString(body, "priority"),
+                    extractLong(body, "operatorId")
                 )));
                 return;
             }
@@ -113,7 +114,7 @@ public class MediaCenterApplication {
                 String body = readBody(exchange.getRequestBody());
                 String status = extractString(body, "status");
                 long taskId = Long.parseLong(taskMatcher.group(1));
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.updateTaskStatus(taskId, status)));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.updateTaskStatus(taskId, status)));
                 return;
             }
 
@@ -123,7 +124,7 @@ public class MediaCenterApplication {
                 String status = extractString(body, "status");
                 String comment = extractString(body, "comment");
                 long workHourId = Long.parseLong(workHourMatcher.group(1));
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.reviewWorkHour(workHourId, status, comment)));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.reviewWorkHour(workHourId, status, comment)));
                 return;
             }
 
@@ -131,7 +132,7 @@ public class MediaCenterApplication {
             if ("PATCH".equalsIgnoreCase(method) && workHourEditMatcher.matches()) {
                 String body = readBody(exchange.getRequestBody());
                 long workHourId = Long.parseLong(workHourEditMatcher.group(1));
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.updateWorkHour(
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.updateWorkHour(
                     workHourId,
                     extractDouble(body, "hours"),
                     extractString(body, "comment")
@@ -139,28 +140,23 @@ public class MediaCenterApplication {
                 return;
             }
 
-            Matcher calendarMatcher = CALENDAR_ENTRY_PATH.matcher(path);
-            if ("PATCH".equalsIgnoreCase(method) && calendarMatcher.matches()) {
+            Matcher userPermissionsMatcher = USER_PERMISSIONS_PATH.matcher(path);
+            if ("PATCH".equalsIgnoreCase(method) && userPermissionsMatcher.matches()) {
                 String body = readBody(exchange.getRequestBody());
-                long entryId = Long.parseLong(calendarMatcher.group(1));
-                sendJson(exchange, 200, ApiResponse.ok(demoDataService.updateCalendarEntry(
-                    entryId,
-                    extractString(body, "publishDate"),
-                    extractString(body, "activityTitle"),
-                    extractString(body, "taskName"),
-                    extractString(body, "groupName"),
-                    extractString(body, "ownerName"),
-                    extractString(body, "assigneeName"),
-                    extractString(body, "status"),
-                    extractString(body, "operatorName"),
-                    extractString(body, "operatorRole")
+                long userId = Long.parseLong(userPermissionsMatcher.group(1));
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.updateUserMenuPermissions(
+                    userId,
+                    extractString(body, "permissionCodes"),
+                    extractLong(body, "operatorId")
                 )));
                 return;
             }
 
             sendJson(exchange, 404, ApiResponse.fail(Map.of("message", "未找到接口: " + path)));
+        } catch (SecurityException exception) {
+            sendJson(exchange, 403, ApiResponse.fail(Map.of("message", exception.getMessage())));
         } catch (IllegalArgumentException exception) {
-            sendJson(exchange, 404, ApiResponse.fail(Map.of("message", exception.getMessage())));
+            sendJson(exchange, 400, ApiResponse.fail(Map.of("message", exception.getMessage())));
         } catch (Exception exception) {
             sendJson(exchange, 500, ApiResponse.fail(Map.of("message", "服务内部错误", "detail", exception.getMessage())));
         }
@@ -196,6 +192,21 @@ public class MediaCenterApplication {
             return 0;
         }
         return Double.parseDouble(value);
+    }
+
+    private long extractLong(String json, String key) {
+        if (json == null || json.isBlank()) {
+            return 0;
+        }
+        Pattern pattern = Pattern.compile(
+            "\"" + Pattern.quote(key) + "\"\\s*:\\s*(?:\"(\\d+)\"|(\\d+))"
+        );
+        Matcher matcher = pattern.matcher(json);
+        if (!matcher.find()) {
+            return 0;
+        }
+        String value = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+        return Long.parseLong(value);
     }
 
     private void sendJson(HttpExchange exchange, int statusCode, Object payload) throws IOException {
