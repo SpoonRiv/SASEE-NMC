@@ -18,6 +18,7 @@ import {
   createWorkHourApi,
   emergencyEditWorkHourApi,
   fetchBootstrap,
+  importPersonnelRosterApi,
   loginByAccount,
   markNotificationReadApi,
   patchTaskStatus,
@@ -50,6 +51,7 @@ import type {
   Notification,
   OrganizationSummary,
   PerformanceItem,
+  PersonnelImportResult,
   PublishTaskInput,
   PublishTaskResult,
   ResultDecision,
@@ -93,15 +95,15 @@ export const useAppStore = defineStore('app', () => {
   const organizationSummaries = ref<OrganizationSummary[]>([
     {
       name: '本科学生会',
-      description: '当前录入 7 个真实测试账号。主席和部长按组织统筹，魏猛宇负责机动组，贾溪湍参加机动组。',
-      departments: ['学生会主席', '宣传一部部长', '宣传二部部长'],
+      description: '当前录入 40 名本科学生会成员，包含副主席、部长、负责人、副部长和成员，分属 6 个工作组。',
+      departments: ['副主席', '宣传一部', '宣传二部'],
     },
   ])
   const roleMatrix = ref<RoleMatrixRow[]>([
     { role: '辅导员', post: '学院老师', scope: '全部组织、全部任务、全部工时', actions: '组织配置、权限分发、进度监管、导出统计与工时审核' },
-    { role: '主席和部长', post: '学生会主席、宣传一部部长、宣传二部部长', scope: '本组织任务与人员，不参加工作组', actions: '活动创建、任务分派、进度管理、工时审核' },
-    { role: '组长', post: '机动组组长', scope: '负责的工作组和本人负责任务', actions: '骨干分配、任务推进、进度跟进' },
-    { role: '骨干', post: '机动组骨干', scope: '本人参加工作组及参与任务', actions: '执行任务、更新进度、填写工时' },
+    { role: '主席部长', post: '副主席、部长、负责人', scope: '本组织任务与人员，不参加工作组', actions: '活动创建、任务分派、进度管理、工时审核' },
+    { role: '副部长', post: '各工作组副部长', scope: '负责的工作组和本人负责任务', actions: '成员分配、任务推进、进度跟进' },
+    { role: '成员', post: '宣传一部、宣传二部成员', scope: '本人参加工作组及参与任务', actions: '执行任务、更新进度、填写工时' },
   ])
 
   const currentUser = computed(() => usersRef.value.find((item) => item.id === currentUserId.value) ?? null)
@@ -163,7 +165,7 @@ export const useAppStore = defineStore('app', () => {
 
   function isTaskParticipant(task: Task, user: User) {
     return taskParticipants(task).some(
-      (participant) => participant.userId === user.id || participant.userName === user.name,
+      (participant) => participant.userId === user.id,
     )
   }
 
@@ -223,7 +225,7 @@ export const useAppStore = defineStore('app', () => {
       const visibleTaskIds = new Set(visibleTaskItems.value.map((task) => task.id))
       return workHourItems.value.filter((item) => visibleTaskIds.has(item.taskId))
     }
-    return workHourItems.value.filter((item) => item.userName === user.name)
+    return workHourItems.value.filter((item) => item.userId ? item.userId === user.id : item.userName === user.name)
   })
 
   const visibleSubmissions = computed(() => {
@@ -236,7 +238,7 @@ export const useAppStore = defineStore('app', () => {
     if (!user) return workHourAppealsRef.value
     if (user.role === 'COUNSELOR' || user.role === 'MINISTER') return workHourAppealsRef.value
     return workHourAppealsRef.value.filter((appeal) =>
-      appeal.applicantId === user.id || appeal.applicantName === user.name,
+      appeal.applicantId ? appeal.applicantId === user.id : appeal.applicantName === user.name,
     )
   })
 
@@ -398,7 +400,8 @@ export const useAppStore = defineStore('app', () => {
     }
     return participants.every((participant) => {
       const records = workHourItems.value.filter(
-        (record) => record.taskId === task.id && record.userName === participant.userName,
+        (record) => record.taskId === task.id &&
+          (record.userId ? record.userId === participant.userId : record.userName === participant.userName),
       )
       return records.length > 0 && records.every((record) => record.reviewStatus === '已通过')
     })
@@ -488,10 +491,10 @@ export const useAppStore = defineStore('app', () => {
       }
       const normalizedUser = normalizeUser(response.user)
       currentUserId.value = normalizedUser.id
-      const exists = usersRef.value.find((item) => item.id === normalizedUser.id)
-      if (!exists) {
-        usersRef.value = [...usersRef.value, normalizedUser]
-      }
+      const exists = usersRef.value.some((item) => item.id === normalizedUser.id)
+      usersRef.value = exists
+        ? usersRef.value.map((item) => item.id === normalizedUser.id ? normalizedUser : item)
+        : [...usersRef.value, normalizedUser]
       usingRemote.value = true
       connectionMessage.value = ''
       return true
@@ -656,6 +659,21 @@ export const useAppStore = defineStore('app', () => {
     )
   }
 
+  async function importPersonnelRoster(file: File): Promise<PersonnelImportResult> {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'COUNSELOR') {
+      throw new Error('只有辅导员可以覆盖导入人员名单。')
+    }
+
+    const result = await importPersonnelRosterApi(file, operator.id)
+    try {
+      applyBootstrapData(await fetchBootstrap())
+    } catch {
+      throw new Error('人员名册已导入，但页面数据刷新失败，请重新加载后再导出工时。')
+    }
+    return result
+  }
+
   async function updateTaskAssignment(taskId: number, groupName: string, participants: TaskParticipant[]) {
     const operator = requireRemoteWrite()
     if (!roleCapabilities.value.canAssignMember && operator.role !== 'COUNSELOR') {
@@ -738,7 +756,8 @@ export const useAppStore = defineStore('app', () => {
   async function submitWorkHourAppeal(recordId: number, requestedHours: number, reason: string) {
     const operator = requireRemoteWrite()
     const record = workHourItems.value.find((item) => item.id === recordId)
-    if (!record || record.userName !== operator.name || record.reviewStatus === '待审核') {
+    if (!record || (record.userId ? record.userId !== operator.id : record.userName !== operator.name) ||
+      record.reviewStatus === '待审核') {
       throw new Error('只能对本人已审核的工时记录提交申诉。')
     }
     if (requestedHours <= 0 || !reason.trim()) {
@@ -864,6 +883,7 @@ export const useAppStore = defineStore('app', () => {
     roleLabel,
     roleSummary,
     initialize,
+    importPersonnelRoster,
     groupWorkload: scopedGroupWorkload,
     login,
     logout,

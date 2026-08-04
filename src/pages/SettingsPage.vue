@@ -1,33 +1,50 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
+import type { UserRole } from '@/types/domain'
 
 const store = useAppStore()
+
+const roleOptions = [
+  { value: 'COUNSELOR', label: '辅导员' },
+  { value: 'MINISTER', label: '主席部长' },
+  { value: 'LEADER', label: '副部长' },
+  { value: 'CORE_MEMBER', label: '成员' },
+] satisfies Array<{ value: UserRole; label: string }>
+
+const roleMenuRows = computed(() =>
+  roleOptions.map((role) => {
+    const permissionCodes = new Set(
+      store.rolePermissions.find((item) => item.role === role.value)?.menuPermissions ?? [],
+    )
+    return {
+      ...role,
+      permissionCodes,
+      menus: store.menuPermissionOptions.filter((option) => permissionCodes.has(option.code)),
+    }
+  }),
+)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      eyebrow="系统规则"
-      title="流程配置"
-      subtitle="查看当前任务节点、岗位职责和业务边界。"
-    >
-      <template #actions>
-        <span class="app-tag rounded-md px-2.5 py-1.5 text-xs">
-          {{ store.workflowStates.length }} 个节点已启用
-        </span>
-      </template>
-    </PageHeader>
+  <div class="space-y-3">
+    <PageHeader title="流程配置" />
 
     <section class="app-panel overflow-hidden">
-      <header class="border-b border-[color:var(--border-soft)] px-4 py-3">
-        <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
-          任务流程
-        </h2>
-        <p class="app-text-muted mt-0.5 text-xs">
-          任务按下列顺序推进，页面使用同一状态口径。
-        </p>
+      <header class="flex flex-col items-start justify-between gap-3 border-b border-[color:var(--border-soft)] px-4 py-3 sm:flex-row">
+        <div>
+          <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
+            任务流程
+          </h2>
+          <p class="app-text-muted mt-0.5 text-xs">
+            任务按下列顺序推进，页面使用同一状态口径。
+          </p>
+        </div>
+        <span class="app-tag shrink-0 rounded-md px-2.5 py-1.5 text-xs">
+          {{ store.workflowStates.length }} 个节点已启用
+        </span>
       </header>
       <div class="hidden overflow-x-auto md:block">
         <table class="app-table text-sm">
@@ -81,40 +98,93 @@ const store = useAppStore()
     <section class="app-panel overflow-hidden">
       <header class="border-b border-[color:var(--border-soft)] px-4 py-3">
         <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
-          岗位职责模板
+          角色可见菜单
         </h2>
         <p class="app-text-muted mt-0.5 text-xs">
-          角色决定业务操作能力，身份菜单权限在“组织权限”中统一配置。
+          展示各角色当前可以进入的菜单页面，具体权限在“组织权限”中统一维护。
         </p>
       </header>
-      <div class="overflow-x-auto">
-        <table class="app-table min-w-[860px] text-sm">
+
+      <div class="hidden overflow-x-auto xl:block">
+        <table class="app-table min-w-[880px] table-fixed text-xs">
           <thead>
             <tr>
-              <th class="w-[130px]">
+              <th class="w-[120px]">
                 角色
               </th>
-              <th class="w-[260px]">
-                岗位
+              <th class="w-[60px] text-center">
+                页面数
               </th>
-              <th>数据范围</th>
-              <th>主要操作</th>
+              <th
+                v-for="menu in store.menuPermissionOptions"
+                :key="menu.code"
+                class="w-[88px] text-center"
+                :title="menu.description"
+              >
+                {{ menu.label }}
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr
-              v-for="row in store.roleMatrix"
-              :key="row.role"
+              v-for="row in roleMenuRows"
+              :key="row.value"
             >
               <td class="font-medium text-[color:var(--text-primary)]">
-                {{ row.role }}
+                {{ row.label }}
               </td>
-              <td>{{ row.post }}</td>
-              <td>{{ row.scope }}</td>
-              <td>{{ row.actions }}</td>
+              <td class="text-center text-[color:var(--text-tertiary)]">
+                {{ row.menus.length }}
+              </td>
+              <td
+                v-for="menu in store.menuPermissionOptions"
+                :key="menu.code"
+                class="text-center"
+              >
+                <span
+                  v-if="row.permissionCodes.has(menu.code)"
+                  class="app-tag inline-flex min-w-10 justify-center rounded-md px-2 py-1 text-[11px]"
+                >可见</span>
+                <span
+                  v-else
+                  class="app-text-soft"
+                  aria-label="不可见"
+                >—</span>
+              </td>
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="divide-y divide-[color:var(--border-soft)] xl:hidden">
+        <article
+          v-for="row in roleMenuRows"
+          :key="row.value"
+          class="space-y-3 px-4 py-3"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <span class="font-medium text-[color:var(--text-primary)]">
+              {{ row.label }}
+            </span>
+            <span class="app-text-soft text-xs">
+              {{ row.menus.length }} 个页面
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <div
+              v-for="menu in store.menuPermissionOptions"
+              :key="menu.code"
+              class="flex min-w-0 items-center justify-between gap-2 rounded-md border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-2 py-1.5 text-xs"
+            >
+              <span class="truncate text-[color:var(--text-secondary)]">{{ menu.label }}</span>
+              <span
+                class="shrink-0 text-[11px]"
+                :class="row.permissionCodes.has(menu.code) ? 'text-[color:var(--accent)]' : 'app-text-soft'"
+              >{{ row.permissionCodes.has(menu.code) ? '可见' : '—' }}</span>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
   </div>

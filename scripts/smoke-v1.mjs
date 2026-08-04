@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -63,13 +64,13 @@ function rememberServerOutput(chunk) {
   if (serverLog.length > 100) serverLog.shift()
 }
 
-async function startBackend() {
+async function startBackend(databasePath = temporaryDatabasePath) {
   serverLog.length = 0
   backendProcess = spawn('java', ['-cp', classesDirectory, 'org.sasee.nmc.MediaCenterApplication'], {
     cwd: workspaceRoot,
     env: {
       ...process.env,
-      SASEE_NMC_DB_PATH: temporaryDatabasePath,
+      SASEE_NMC_DB_PATH: databasePath,
       SASEE_NMC_PORT: String(port),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -107,7 +108,7 @@ async function startBackend() {
   }
 
   assert(serverLog.join('').includes(`:${port}`), `后端未监听要求的临时端口 ${port}。\n${serverLog.join('')}`)
-  assert(existsSync(temporaryDatabasePath), '后端启动后未生成指定的临时 SQLite 数据库。')
+  assert(existsSync(databasePath), '后端启动后未生成指定的临时 SQLite 数据库。')
   const deadline = Date.now() + 20_000
   while (Date.now() < deadline) {
     try {
@@ -137,11 +138,13 @@ async function stopBackend() {
   }
 }
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, rawBody, headers } = {}) {
+  const hasRawBody = rawBody !== undefined
+  const requestBody = hasRawBody ? rawBody : (body === undefined ? undefined : JSON.stringify(body))
   const response = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: headers ?? (body === undefined ? undefined : { 'Content-Type': 'application/json' }),
+    body: requestBody,
   })
   const raw = await response.text()
   let payload
@@ -177,8 +180,8 @@ function findUser(bootstrap, studentNo, role) {
   return user
 }
 
-function runTemporarySql(sql) {
-  const resolvedDatabase = resolve(temporaryDatabasePath)
+function runTemporarySql(sql, databasePath = temporaryDatabasePath) {
+  const resolvedDatabase = resolve(databasePath)
   assert(
     resolvedDatabase.startsWith(`${resolve(temporaryRoot)}/`) && resolvedDatabase !== protectedDatabasePath,
     '拒绝对非临时数据库执行冒烟测试 SQL。',
@@ -186,6 +189,88 @@ function runTemporarySql(sql) {
   const result = spawnSync('sqlite3', [resolvedDatabase, sql], { cwd: workspaceRoot, encoding: 'utf8' })
   if (result.status !== 0) throw new Error(`临时数据库 SQL 执行失败：\n${result.stdout}${result.stderr}`)
   return result.stdout.trim()
+}
+
+function xmlEscape(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+}
+
+function createPersonnelWorkbook(name, rows, { headers, sheetName = '工作人员名单', formattedBlankRow = 201 } = {}) {
+  const workbookRoot = join(temporaryRoot, `xlsx-${name}`)
+  const outputPath = join(temporaryRoot, `${name}.xlsx`)
+  const relationshipDirectory = join(workbookRoot, '_rels')
+  const xlRelationshipDirectory = join(workbookRoot, 'xl', '_rels')
+  const worksheetDirectory = join(workbookRoot, 'xl', 'worksheets')
+  mkdirSync(relationshipDirectory, { recursive: true })
+  mkdirSync(xlRelationshipDirectory, { recursive: true })
+  mkdirSync(worksheetDirectory, { recursive: true })
+
+  const workbookHeaders = headers ?? ['姓名', '学号', '性别', '联系方式', '微信号', '志愿者编号', '部门', '组别一', '组别二']
+  const allRows = [workbookHeaders, ...rows]
+  const worksheetRows = allRows.map((row, rowIndex) => {
+    const rowNumber = rowIndex + 1
+    const cells = row.map((value, columnIndex) => {
+      if (value === undefined || value === null || value === '') return ''
+      const reference = `${String.fromCharCode(65 + columnIndex)}${rowNumber}`
+      return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`
+    }).join('')
+    return `<row r="${rowNumber}">${cells}</row>`
+  })
+  if (formattedBlankRow && formattedBlankRow > allRows.length) {
+    worksheetRows.push(`<row r="${formattedBlankRow}"><c r="A${formattedBlankRow}"/></row>`)
+  }
+
+  writeFileSync(join(workbookRoot, '[Content_Types].xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`)
+  writeFileSync(join(relationshipDirectory, '.rels'), `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`)
+  writeFileSync(join(workbookRoot, 'xl', 'workbook.xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="${xmlEscape(sheetName)}" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`)
+  writeFileSync(join(xlRelationshipDirectory, 'workbook.xml.rels'), `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`)
+  writeFileSync(join(worksheetDirectory, 'sheet1.xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>${worksheetRows.join('')}</sheetData>
+</worksheet>`)
+
+  const archive = spawnSync('jar', ['--create', '--file', outputPath, '-C', workbookRoot, '.'], {
+    cwd: workspaceRoot,
+    encoding: 'utf8',
+  })
+  if (archive.status !== 0) throw new Error(`创建测试 xlsx 失败：\n${archive.stdout}${archive.stderr}`)
+  return outputPath
+}
+
+function personnelDatabaseSignature() {
+  return createHash('sha256').update(readFileSync(temporaryDatabasePath)).digest('hex')
+}
+
+async function expectRejectedPersonnelImport(operatorId, workbookBytes, expectedStatus) {
+  const before = personnelDatabaseSignature()
+  const failure = await expectFailure(`/api/organizations/personnel/import?operatorId=${operatorId}`, {
+    method: 'POST',
+    rawBody: workbookBytes,
+    headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+  }, expectedStatus)
+  assert(personnelDatabaseSignature() === before, `失败的人员名册导入不应修改数据库：${failure.message}`)
+  return failure
 }
 
 function localDateTime(offsetHours = 0) {
@@ -221,6 +306,43 @@ async function runSmokeTest() {
 
   step('使用临时目录编译后端（不写入 api/out）')
   compileBackend()
+
+  step('验证旧 users 表自动补充志愿者编号列与唯一索引')
+  const legacyDatabasePath = join(temporaryRoot, 'media-center-legacy.db')
+  runTemporarySql(`
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      student_no TEXT NOT NULL UNIQUE,
+      login_name TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      role TEXT NOT NULL,
+      post_name TEXT NOT NULL,
+      identity_tag TEXT NOT NULL DEFAULT '',
+      organization TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ACTIVE'
+    );
+    INSERT INTO users (
+      id,name,student_no,login_name,password_hash,phone,role,post_name,identity_tag,organization,status
+    ) VALUES (
+      1,'旧库辅导员','ZY2403127','ZY2403127',
+      '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92',
+      '','COUNSELOR','辅导员','辅导员','学院学生工作','ACTIVE'
+    );
+  `, legacyDatabasePath)
+  await startBackend(legacyDatabasePath)
+  await expectSuccess('/api/dashboard/bootstrap')
+  assert(
+    runTemporarySql("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='volunteer_no';", legacyDatabasePath) === '1',
+    '旧库启动后未补充 volunteer_no 列。',
+  )
+  assert(
+    runTemporarySql("SELECT COUNT(*) FROM pragma_index_list('users') WHERE name='idx_users_volunteer_no_nonempty' AND [unique]=1;", legacyDatabasePath) === '1',
+    '旧库启动后未创建志愿者编号唯一索引。',
+  )
+  await stopBackend()
+
   step(`启动随机端口隔离后端，数据库：${temporaryDatabasePath}`)
   await startBackend()
 
@@ -230,20 +352,58 @@ async function runSmokeTest() {
   runTemporarySql(`INSERT INTO work_groups(id,name,organization) VALUES(99,'${temporaryGroupName}','本科学生会');`)
   runTemporarySql(`INSERT INTO work_groups(id,name,organization) VALUES(100,'${crossOrganizationGroupName}','研究生会');`)
 
-  step('验证错误密码与七个真实账号登录')
+  step('验证错误密码、两名辅导员与四十名学生账号登录')
   const invalidLogin = await expectSuccess('/api/auth/login', {
     method: 'POST',
-    body: { account: '24373437', password: '错误密码' },
+    body: { account: '23373297', password: '错误密码' },
   })
   assert(invalidLogin.success === false && invalidLogin.user === null, '错误密码必须登录失败且不能返回用户。')
+  const rosterAccounts = [
+    ['22374245', 'MINISTER'],
+    ['23373297', 'MINISTER'],
+    ['23373005', 'MINISTER'],
+    ['23373305', 'MINISTER'],
+    ['24371504', 'CORE_MEMBER'],
+    ['22241015', 'CORE_MEMBER'],
+    ['24371293', 'CORE_MEMBER'],
+    ['24371194', 'CORE_MEMBER'],
+    ['24373437', 'LEADER'],
+    ['24371023', 'CORE_MEMBER'],
+    ['24371137', 'LEADER'],
+    ['24373346', 'CORE_MEMBER'],
+    ['24373009', 'CORE_MEMBER'],
+    ['24373306', 'LEADER'],
+    ['24371477', 'CORE_MEMBER'],
+    ['23371080', 'LEADER'],
+    ['23371027', 'CORE_MEMBER'],
+    ['23373451', 'CORE_MEMBER'],
+    ['24373402', 'CORE_MEMBER'],
+    ['24373032', 'CORE_MEMBER'],
+    ['24373082', 'CORE_MEMBER'],
+    ['23371393', 'CORE_MEMBER'],
+    ['24371375', 'CORE_MEMBER'],
+    ['24371265', 'CORE_MEMBER'],
+    ['24373036', 'CORE_MEMBER'],
+    ['24374351', 'CORE_MEMBER'],
+    ['24373480', 'LEADER'],
+    ['24371095', 'CORE_MEMBER'],
+    ['24375083', 'CORE_MEMBER'],
+    ['24371039', 'CORE_MEMBER'],
+    ['22371572', 'CORE_MEMBER'],
+    ['24372147', 'CORE_MEMBER'],
+    ['22374151', 'CORE_MEMBER'],
+    ['24373014', 'CORE_MEMBER'],
+    ['24371157', 'CORE_MEMBER'],
+    ['24373434', 'CORE_MEMBER'],
+    ['24373307', 'LEADER'],
+    ['24373471', 'LEADER'],
+    ['24373126', 'CORE_MEMBER'],
+    ['24373325', 'CORE_MEMBER'],
+  ]
   const realAccounts = [
     ['ZY2403127', 'COUNSELOR'],
     ['ZB25233A1', 'COUNSELOR'],
-    ['23373297', 'LEADER'],
-    ['25373171', 'CORE_MEMBER'],
-    ['24373437', 'MINISTER'],
-    ['24374189', 'MINISTER'],
-    ['24373471', 'MINISTER'],
+    ...rosterAccounts,
   ]
   for (const [account, role] of realAccounts) {
     const login = await expectSuccess('/api/auth/login', {
@@ -264,14 +424,18 @@ async function runSmokeTest() {
   assert(bootstrap.tasks.every((task) => typeof task.reviewStage === 'string'), '任务缺少成果审核阶段。')
   assert(typeof bootstrap.reports?.businessMetrics?.resultPassRate === 'number', '报表缺少成果通过率。')
   assert(Array.isArray(bootstrap.reports?.performanceItems), '报表缺少加权绩效明细。')
+  assert(
+    runTemporarySql("SELECT COUNT(*) FROM pragma_index_list('users') WHERE name='idx_users_volunteer_no_nonempty' AND [unique]=1;") === '1',
+    '新库未创建志愿者编号唯一索引。',
+  )
 
   const counselor = findUser(bootstrap, 'ZY2403127', 'COUNSELOR')
   const secondCounselor = findUser(bootstrap, 'ZB25233A1', 'COUNSELOR')
-  const leader = findUser(bootstrap, '23373297', 'LEADER')
-  const coreMember = findUser(bootstrap, '25373171', 'CORE_MEMBER')
-  const initialReviewer = findUser(bootstrap, '24373437', 'MINISTER')
-  const secondReviewer = findUser(bootstrap, '24374189', 'MINISTER')
-  const alternateMinister = findUser(bootstrap, '24373471', 'MINISTER')
+  const leader = findUser(bootstrap, '23371080', 'LEADER')
+  const coreMember = findUser(bootstrap, '24371504', 'CORE_MEMBER')
+  const initialReviewer = findUser(bootstrap, '23373297', 'MINISTER')
+  const secondReviewer = findUser(bootstrap, '22374245', 'MINISTER')
+  const alternateMinister = findUser(bootstrap, '23373005', 'MINISTER')
   const activity = bootstrap.activities.find((item) => item.organization === '本科学生会')
   assert(activity?.id, 'bootstrap 中没有本科学生会活动。')
   assert(bootstrap.workGroups.some((group) => group.name === temporaryGroupName), '临时第二工作组未刷新到模型。')
@@ -287,8 +451,24 @@ async function runSmokeTest() {
     .find((item) => item.role === 'COUNSELOR')?.menuPermissions
   assert(ministerPermissions?.includes('CALENDAR') && ministerPermissions.includes('PUBLISH_TASK'), '主席部长缺少日历或建草稿权限。')
   assert(counselorPermissions?.includes('PUBLISH_TASK'), '辅导员缺少正式发布任务权限。')
+  const rosterUsers = bootstrap.users.filter((user) => user.organization === '本科学生会')
+  assert(rosterUsers.length === 40, `本科学生会名册应为 40 人，实际为 ${rosterUsers.length} 人。`)
+  assert(bootstrap.users.length === 42, `包含辅导员的活动账号应为 42 个，实际为 ${bootstrap.users.length} 个。`)
+  assert(
+    rosterAccounts.every(([studentNo, role]) =>
+      rosterUsers.some((user) => user.studentNo === studentNo && user.loginName === studentNo && user.role === role)),
+    'bootstrap 名册与 Excel 学号、登录名或身份映射不一致。',
+  )
   const ministerUsers = bootstrap.users.filter((user) => user.role === 'MINISTER')
-  assert(ministerUsers.length === 3, '应只保留三名真实主席部长账号。')
+  assert(ministerUsers.length === 4, '应有四名副主席、部长或负责人账号。')
+  assert(rosterUsers.filter((user) => user.role === 'LEADER').length === 7, '应有七名副部长组长。')
+  assert(rosterUsers.filter((user) => user.role === 'CORE_MEMBER').length === 29, '应有二十九名普通成员。')
+  assert(leader.managedGroups.includes('机动组'), '机动组副部长未获得负责组。')
+  const mobileGroup = bootstrap.workGroups.find((group) => group.name === '机动组')
+  assert(mobileGroup && coreMember.groupIds.includes(mobileGroup.id), '董奕豪未加入机动组。')
+  const designGroup = bootstrap.workGroups.find((group) => group.name === '设计组')
+  assert(designGroup?.leaderName === '李雨萱', `设计组主副部长应稳定为李雨萱，实际为 ${designGroup?.leaderName}。`)
+  assert(designGroup.managerNames.includes('黄潇'), '设计组第二位副部长黄潇未出现在兼容负责人列表。')
   assert(
     ministerUsers.every((user) => JSON.stringify(user.menuPermissions) === JSON.stringify(ministerUsers[0].menuPermissions)),
     '同一身份成员必须继承相同菜单权限。',
@@ -623,6 +803,15 @@ async function runSmokeTest() {
     },
   })
   assert(editedCoreHour.editedBy === initialReviewer.name, '紧急代改人未记录。')
+  assert(
+    editedCoreHour.userId === coreMember.id && editedCoreHour.userStudentNo === coreMember.studentNo,
+    '紧急代改响应未返回原填报人的稳定身份。',
+  )
+  assert(
+    editedCoreHour.editedById === initialReviewer.id &&
+      editedCoreHour.editorStudentNo === initialReviewer.studentNo,
+    '紧急代改响应未返回代改人的稳定身份。',
+  )
   assertNumberNear(editedCoreHour.creditedHours, 3, '代改后原填报人应暂计 50%')
   assertNumberNear(editedCoreHour.editorCreditedHours, 3, '代改后代改人应暂计 50%')
   await expectFailure(`/api/workhours/${coreHour.id}/review`, {
@@ -814,10 +1003,126 @@ async function runSmokeTest() {
     body: { archiveLink: 'https://example.test/archive/cross-v2', archiveTitle: '跨组任务修订归档', operatorId: initialReviewer.id },
   })
 
+  step('准备验证名册同步、旧演示账号窄范围迁移与唯一键冲突兼容')
+  const retainedPassword = 'roster-preserved-password'
+  const retainedPasswordHash = createHash('sha256').update(retainedPassword).digest('hex')
+  runTemporarySql(`UPDATE users SET password_hash='${retainedPasswordHash}' WHERE student_no='${coreMember.studentNo}';`)
+  runTemporarySql(`INSERT INTO users(name,student_no,login_name,password_hash,phone,role,post_name,identity_tag,organization,status)
+    VALUES('旧名单测试成员','V1-LEGACY-ROSTER','V1-LEGACY-ROSTER','${retainedPasswordHash}','','CORE_MEMBER','旧名单成员','成员','本科学生会','ACTIVE');`)
+  runTemporarySql(`PRAGMA foreign_keys=ON;
+    BEGIN IMMEDIATE;
+    INSERT INTO users(name,student_no,login_name,password_hash,phone,role,post_name,identity_tag,organization,status)
+    VALUES
+      ('刘佳','24374189','24374189','${retainedPasswordHash}','','MINISTER','旧演示主席','主席','本科学生会','ACTIVE'),
+      ('贾溪湍','25373171','25373171','${retainedPasswordHash}','','CORE_MEMBER','旧演示成员','成员','本科学生会','ACTIVE');
+
+    UPDATE activities SET owner_user_id=(SELECT id FROM users WHERE student_no='24374189') WHERE id BETWEEN 101 AND 103;
+    UPDATE tasks SET primary_assignee_id=(SELECT id FROM users WHERE student_no='25373171') WHERE id BETWEEN 201 AND 211;
+    UPDATE task_participants
+    SET user_id=(SELECT id FROM users WHERE student_no='25373171'),
+        assigned_by=(SELECT id FROM users WHERE student_no='24374189')
+    WHERE task_id BETWEEN 201 AND 211 AND user_id=(SELECT id FROM users WHERE student_no='24371504');
+    INSERT INTO task_participants(task_id,user_id,division,is_primary,assigned_by)
+    VALUES(201,(SELECT id FROM users WHERE student_no='24371504'),'冲突兼容目标行',0,
+           (SELECT id FROM users WHERE student_no='22374245'));
+
+    UPDATE submissions
+    SET submitter_user_id=(SELECT id FROM users WHERE student_no='25373171'),
+        reviewed_by=CASE WHEN reviewed_by IS NULL THEN NULL ELSE (SELECT id FROM users WHERE student_no='24374189') END
+    WHERE id BETWEEN 301 AND 308;
+    UPDATE submission_reviews SET reviewer_id=(SELECT id FROM users WHERE student_no='24374189')
+    WHERE submission_id BETWEEN 301 AND 308 AND stage='主席部长复审';
+
+    UPDATE work_hours
+    SET user_id=(SELECT id FROM users WHERE student_no='25373171'),
+        reviewed_by=CASE WHEN reviewed_by IS NULL THEN NULL ELSE (SELECT id FROM users WHERE student_no='24374189') END
+    WHERE id BETWEEN 401 AND 408;
+    INSERT INTO work_hours(
+      id,task_id,user_id,hours,work_date,description,review_status,review_comment,reviewed_by,
+      credited_hours,editor_credited_hours
+    ) SELECT 9401,task_id,(SELECT id FROM users WHERE student_no='24371504'),hours,work_date,
+             '工时唯一键冲突兼容目标行',review_status,review_comment,
+             (SELECT id FROM users WHERE student_no='22374245'),credited_hours,editor_credited_hours
+      FROM work_hours WHERE id=401;
+    INSERT INTO work_hour_edit_logs(
+      id,work_hour_id,editor_id,original_hours,new_hours,original_description,new_description,reason
+    ) VALUES(9401,401,(SELECT id FROM users WHERE student_no='24374189'),1,2,'旧描述','新描述','验证旧编辑人迁移');
+    INSERT INTO work_hour_appeals(
+      id,work_hour_id,applicant_id,original_hours,requested_hours,reason,status,review_comment,reviewed_by,reviewed_at
+    ) VALUES(9402,401,(SELECT id FROM users WHERE student_no='25373171'),2,2.5,'验证旧申诉人迁移','已通过','已处理',
+             (SELECT id FROM users WHERE student_no='24374189'),CURRENT_TIMESTAMP);
+
+    INSERT INTO notifications(user_id,task_id,type,title,message)
+    VALUES
+      ((SELECT id FROM users WHERE student_no='25373171'),201,'TASK_OVERDUE','旧账号通知','验证冲突删除'),
+      ((SELECT id FROM users WHERE student_no='24371504'),201,'TASK_OVERDUE','新账号通知','验证冲突保留');
+    INSERT INTO task_audit_logs(task_id,operator_id,action,details)
+    VALUES(201,(SELECT id FROM users WHERE student_no='24374189'),'旧账号迁移测试','只存在于临时数据库');
+
+    UPDATE calendar_entries SET assignee_name='贾溪湍' WHERE id BETWEEN 1001 AND 1005;
+    UPDATE calendar_entries SET owner_name='刘佳',updated_by='刘佳' WHERE id=1005;
+    UPDATE calendar_entries SET published_by='刘佳',published_by_role='MINISTER' WHERE id=1001;
+    COMMIT;`)
+
   step('重启隔离后端并验证 V1 数据持续存在')
   await stopBackend()
   await startBackend()
   const persistedBootstrap = await expectSuccess('/api/dashboard/bootstrap')
+  const persistedCoreMember = findUser(persistedBootstrap, coreMember.studentNo, 'CORE_MEMBER')
+  assert(persistedCoreMember.id === coreMember.id, '名册重复同步后既有成员 ID 发生变化。')
+  assert(persistedBootstrap.users.filter((user) => user.organization === '本科学生会').length === 40, '重启后本科学生会名册人数不正确。')
+  assert(!persistedBootstrap.users.some((user) => user.studentNo === 'V1-LEGACY-ROSTER'), '旧名单账号不应继续出现在活动人员列表。')
+  assert(runTemporarySql("SELECT status FROM users WHERE student_no='V1-LEGACY-ROSTER';") === 'INACTIVE', '旧名单账号未被软停用。')
+  assert(runTemporarySql(`SELECT password_hash FROM users WHERE student_no='${coreMember.studentNo}';`) === retainedPasswordHash, '既有成员密码被名册同步重置。')
+  assert(runTemporarySql("SELECT status FROM users WHERE student_no IN ('24374189','25373171') ORDER BY student_no;") === 'INACTIVE\nINACTIVE', '两名旧演示账号未保持软停用。')
+  assert(
+    runTemporarySql("SELECT COUNT(*) FROM system_metadata WHERE metadata_key='migration_known_legacy_personnel_redirect_v1';") === '1',
+    '旧演示账号迁移版本标记缺失。',
+  )
+  const legacyReferenceCountSql = `
+    WITH legacy(id) AS (SELECT id FROM users WHERE student_no IN ('24374189','25373171'))
+    SELECT
+      (SELECT COUNT(*) FROM managed_groups WHERE user_id IN legacy) +
+      (SELECT COUNT(*) FROM user_groups WHERE user_id IN legacy) +
+      (SELECT COUNT(*) FROM user_menu_permissions WHERE user_id IN legacy) +
+      (SELECT COUNT(*) FROM activities WHERE owner_user_id IN legacy OR created_by IN legacy) +
+      (SELECT COUNT(*) FROM tasks WHERE created_by IN legacy OR primary_assignee_id IN legacy) +
+      (SELECT COUNT(*) FROM task_participants WHERE user_id IN legacy OR assigned_by IN legacy) +
+      (SELECT COUNT(*) FROM submissions WHERE submitter_user_id IN legacy OR reviewed_by IN legacy OR counselor_reviewed_by IN legacy) +
+      (SELECT COUNT(*) FROM submission_reviews WHERE reviewer_id IN legacy) +
+      (SELECT COUNT(*) FROM work_hours WHERE user_id IN legacy OR reviewed_by IN legacy OR edited_by IN legacy) +
+      (SELECT COUNT(*) FROM work_hour_edit_logs WHERE editor_id IN legacy) +
+      (SELECT COUNT(*) FROM work_hour_appeals WHERE applicant_id IN legacy OR reviewed_by IN legacy) +
+      (SELECT COUNT(*) FROM notifications WHERE user_id IN legacy) +
+      (SELECT COUNT(*) FROM task_audit_logs WHERE operator_id IN legacy);`
+  assert(runTemporarySql(legacyReferenceCountSql) === '0', '迁移后仍有业务外键指向旧演示账号。')
+  assert(
+    runTemporarySql("SELECT COUNT(*) FROM calendar_entries WHERE owner_name IN ('刘佳','贾溪湍') OR assignee_name IN ('刘佳','贾溪湍') OR published_by IN ('刘佳','贾溪湍') OR updated_by IN ('刘佳','贾溪湍');") === '0',
+    '迁移后固定演示日历仍引用旧姓名。',
+  )
+  assert(
+    runTemporarySql("SELECT COUNT(*) FROM task_participants p JOIN users u ON u.id=p.user_id WHERE p.task_id=201 AND u.student_no='24371504' AND p.is_primary=1;") === '1',
+    '参与人唯一键冲突合并后董奕豪未保留为主负责人。',
+  )
+  assert(runTemporarySql('SELECT COUNT(*) FROM work_hours WHERE id=401;') === '0', '工时唯一键冲突时旧演示行未安全合并。')
+  assert(
+    runTemporarySql("SELECT u.student_no || '|' || l.work_hour_id FROM work_hour_edit_logs l JOIN users u ON u.id=l.editor_id WHERE l.id=9401;") === '22374245|9401',
+    '工时冲突合并后编辑日志未迁移到替代账号与替代工时。',
+  )
+  assert(
+    runTemporarySql("SELECT applicant.student_no || '|' || reviewer.student_no || '|' || appeal.work_hour_id FROM work_hour_appeals appeal JOIN users applicant ON applicant.id=appeal.applicant_id JOIN users reviewer ON reviewer.id=appeal.reviewed_by WHERE appeal.id=9402;") === '24371504|22374245|9401',
+    '工时冲突合并后申诉关联未完整迁移。',
+  )
+  const retainedLogin = await expectSuccess('/api/auth/login', {
+    method: 'POST',
+    body: { account: coreMember.studentNo, password: retainedPassword },
+  })
+  assert(retainedLogin.success === true && retainedLogin.user?.id === coreMember.id, '保留密码后成员无法登录。')
+  const retiredLogin = await expectSuccess('/api/auth/login', {
+    method: 'POST',
+    body: { account: 'V1-LEGACY-ROSTER', password: retainedPassword },
+  })
+  assert(retiredLogin.success === false && retiredLogin.user === null, '软停用的旧名单账号不应登录成功。')
   const persistedTask = persistedBootstrap.tasks.find((item) => item.id === taskId)
   assert(persistedTask?.publicationStatus === '已发布' && persistedTask.status === '已完成', '重启后任务发布或归档状态丢失。')
   assert(persistedTask.participants.length === 2, '重启后多参与人丢失。')
@@ -837,10 +1142,16 @@ async function runSmokeTest() {
 
   const persistedHours = persistedBootstrap.workHours.filter((item) => item.taskId === taskId)
   assert(persistedHours.length === 2 && persistedHours.every((item) => item.reviewStatus === '已通过'), '重启后工时记录不正确。')
-  const persistedCoreHour = persistedHours.find((item) => item.userName === coreMember.name)
+  const persistedCoreHour = persistedHours.find((item) => item.userId === coreMember.id)
   assertNumberNear(persistedCoreHour?.hours, 8, '重启后申诉修订工时丢失')
   assertNumberNear(persistedCoreHour?.creditedHours, 4, '重启后原填报人 50% 计入丢失')
   assertNumberNear(persistedCoreHour?.editorCreditedHours, 4, '重启后代改人 50% 计入丢失')
+  assert(
+    persistedCoreHour?.userStudentNo === coreMember.studentNo &&
+      persistedCoreHour?.editedById === initialReviewer.id &&
+      persistedCoreHour?.editorStudentNo === initialReviewer.studentNo,
+    '重启后工时记录稳定身份字段丢失。',
+  )
   const persistedAppeal = persistedBootstrap.workHourAppeals.find((item) => item.id === appeal.id)
   assert(persistedAppeal?.status === '已通过' && persistedAppeal.requestedHours === 8, '重启后工时申诉丢失。')
   assert(
@@ -860,6 +1171,203 @@ async function runSmokeTest() {
     '重启后骨干加权绩效丢失',
   )
   assert(runTemporarySql(`SELECT publish_date FROM tasks WHERE id=${taskId};`) === linkedPublishDate, '重启后任务日期联动值丢失。')
+
+  step('再次重启验证旧演示账号迁移严格幂等')
+  const legacyMigrationMarker = runTemporarySql(
+    "SELECT metadata_value || '|' || updated_at FROM system_metadata WHERE metadata_key='migration_known_legacy_personnel_redirect_v1';",
+  )
+  await stopBackend()
+  await startBackend()
+  await expectSuccess('/api/dashboard/bootstrap')
+  assert(runTemporarySql(legacyReferenceCountSql) === '0', '再次启动后旧演示账号业务外键重新出现。')
+  assert(
+    runTemporarySql("SELECT metadata_value || '|' || updated_at FROM system_metadata WHERE metadata_key='migration_known_legacy_personnel_redirect_v1';") === legacyMigrationMarker,
+    '再次启动不应重写旧演示账号迁移版本标记。',
+  )
+
+  step('验证人员名册 Excel 导入的格式、权限与事务回滚边界')
+  runTemporarySql(`INSERT INTO users(name,student_no,login_name,password_hash,phone,role,post_name,identity_tag,organization,status)
+    VALUES
+      ('研究生测试成员','27370001','27370001','${retainedPasswordHash}','13900001001','CORE_MEMBER','研究生会成员','成员','研究生会','ACTIVE'),
+      ('测试辅导员','27370002','27370002','${retainedPasswordHash}','13900001002','COUNSELOR','测试辅导员','辅导员','学院','ACTIVE');`)
+
+  const minimalValidRow = ['导入测试成员', '26370011', '', '13900000111', '', '', '宣传一部', '新闻组', '']
+  const invalidHeaderWorkbook = createPersonnelWorkbook('invalid-header', [minimalValidRow], {
+    headers: ['错误姓名', '学号', '性别', '联系方式', '微信号', '志愿者编号', '部门', '组别一', '组别二'],
+  })
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(invalidHeaderWorkbook), 400)
+
+  const duplicateStudentWorkbook = createPersonnelWorkbook('duplicate-student', [
+    minimalValidRow,
+    ['另一成员', '26370011', '', '13900000112', '', '', '宣传二部', '摄影组', ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(duplicateStudentWorkbook), 400)
+
+  const duplicateNameWorkbook = createPersonnelWorkbook('duplicate-name', [
+    minimalValidRow,
+    ['导入测试成员', '26370012', '', '13900000112', '', '', '宣传二部', '摄影组', ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(duplicateNameWorkbook), 400)
+
+  const duplicateVolunteerNoWorkbook = createPersonnelWorkbook('duplicate-volunteer-no', [
+    ['编号重复甲', '26370015', '', '13900000117', '', 'V-DUP', '宣传一部', '新闻组', ''],
+    ['编号重复乙', '26370016', '', '13900000118', '', 'V-DUP', '宣传二部', '摄影组', ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(duplicateVolunteerNoWorkbook), 400)
+
+  const authorizationWorkbook = createPersonnelWorkbook('authorization', [minimalValidRow])
+  await expectRejectedPersonnelImport(coreMember.id, readFileSync(authorizationWorkbook), 403)
+  await expectRejectedPersonnelImport(counselor.id, Buffer.from('PK\u0003\u0004broken-xlsx'), 400)
+  await expectRejectedPersonnelImport(counselor.id, Buffer.alloc(2 * 1024 * 1024 + 1), 413)
+
+  const counselorConflictWorkbook = createPersonnelWorkbook('counselor-conflict', [
+    ['测试辅导员', '27370002', '', '13900000113', '', '', '宣传一部', '', ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(counselorConflictWorkbook), 400)
+  const otherOrganizationConflictWorkbook = createPersonnelWorkbook('other-organization-conflict', [
+    ['研究生测试成员', '27370001', '', '13900000114', '', '', '宣传一部', '新闻组', ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(otherOrganizationConflictWorkbook), 400)
+  const otherOrganizationNameConflictWorkbook = createPersonnelWorkbook('other-organization-name-conflict', [
+    ['研究生测试成员', '26370013', '', '13900000115', '', '', '宣传一部', '新闻组', ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(otherOrganizationNameConflictWorkbook), 400)
+  const crossOrganizationGroupWorkbook = createPersonnelWorkbook('cross-organization-group-conflict', [
+    ['跨组织组测试成员', '26370014', '', '13900000116', '', '', '宣传一部', crossOrganizationGroupName, ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(crossOrganizationGroupWorkbook), 400)
+
+  const unsupportedTypeBefore = personnelDatabaseSignature()
+  await expectFailure(`/api/organizations/personnel/import?operatorId=${counselor.id}`, {
+    method: 'POST',
+    rawBody: readFileSync(authorizationWorkbook),
+    headers: { 'Content-Type': 'application/octet-stream' },
+  }, 415)
+  assert(personnelDatabaseSignature() === unsupportedTypeBefore, '错误 Content-Type 不应修改人员数据库。')
+
+  step('覆盖导入有效名册并验证账号、角色、分组和软停用')
+  const importedRows = [
+    ['陈铭良', '22374245', '男', '13900000201', 'chenmingliang', 'V-001', '副主席', '', ''],
+    ['董奕豪', '24371504', '男', '13900000202', 'dongyihao', 'V-002', '宣传一部副部长', '新媒体组', '摄影组'],
+    ['导入新成员', '26370001', '女', '13900000203', 'new-member', 'V-003', '宣传一部', '新媒体组', '——'],
+    ['导入负责人', '26370002', '女', '13900000204', 'new-manager', 'V-004', '宣传二部负责人', '', ''],
+  ]
+  const validWorkbook = createPersonnelWorkbook('valid-personnel-import', importedRows, { formattedBlankRow: 201 })
+  const importResult = await expectSuccess(`/api/organizations/personnel/import?operatorId=${counselor.id}`, {
+    method: 'POST',
+    rawBody: readFileSync(validWorkbook),
+    headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+  })
+  assert(importResult.importedCount === 4, '格式化空白行不应计入导入人数。')
+  assert(importResult.insertedCount === 2 && importResult.updatedCount === 2, '导入新增/更新人数统计不正确。')
+  assert(importResult.deactivatedCount === 38, `导入软停用人数应为 38，实际为 ${importResult.deactivatedCount}。`)
+  assert(
+    importResult.roleCounts.MINISTER === 2
+      && importResult.roleCounts.LEADER === 1
+      && importResult.roleCounts.CORE_MEMBER === 1,
+    '导入角色统计不正确。',
+  )
+  assert(importResult.groupNames.length === 1 && importResult.groupNames[0] === '新媒体组', '导入工作组统计不正确。')
+  assert(importResult.warnings.some((warning) => warning.includes('组别二已忽略')), '副部长组别二应返回忽略提示。')
+
+  const importedBootstrap = await expectSuccess('/api/dashboard/bootstrap')
+  const retainedImportedUser = findUser(importedBootstrap, coreMember.studentNo, 'LEADER')
+  const importedMember = findUser(importedBootstrap, '26370001', 'CORE_MEMBER')
+  const importedManager = findUser(importedBootstrap, '26370002', 'MINISTER')
+  assert(retainedImportedUser.id === coreMember.id, '覆盖导入后既有学号的用户 ID 未保留。')
+  assert(retainedImportedUser.volunteerNo === 'V-002', '覆盖导入未更新既有成员志愿者编号。')
+  assert(retainedImportedUser.phone === '13900000202', '覆盖导入未更新既有成员手机号。')
+  assert(retainedImportedUser.managedGroups.join('|') === '新媒体组', '副部长仅应以组别一作为负责组。')
+  assert(retainedImportedUser.groupIds.length === 0, '副部长不应保留普通成员分组关系。')
+  assert(importedMember.groupIds.length === 1, '普通成员的“——”组别应按空值处理。')
+  assert(importedMember.volunteerNo === 'V-003', '新成员志愿者编号未持久化。')
+  assert(importedManager.groupIds.length === 0 && importedManager.managedGroups.length === 0, '负责人不应绑定工作组。')
+  assert(importedManager.menuPermissions.includes('ORGANIZATION'), '新负责人应继承身份菜单权限。')
+  assert(!importedMember.menuPermissions.includes('ORGANIZATION'), '普通成员不应获得组织管理权限。')
+  assert(
+    importedBootstrap.users.filter((user) => user.organization === '本科学生会').length === 4,
+    '覆盖导入后本科学生会活动账号数量不正确。',
+  )
+  assert(!importedBootstrap.users.some((user) => user.studentNo === initialReviewer.studentNo), '移出名册的账号仍处于活动状态。')
+  const importedHistoricalHour = importedBootstrap.workHours.find((item) => item.id === coreHour.id)
+  assert(
+    importedHistoricalHour?.userId === coreMember.id &&
+      importedHistoricalHour.userStudentNo === coreMember.studentNo &&
+      importedHistoricalHour.userVolunteerNo === 'V-002',
+    '覆盖名册后历史工时未返回原填报人的最新稳定身份。',
+  )
+  assert(
+    importedHistoricalHour?.editedById === initialReviewer.id &&
+      importedHistoricalHour.editorStudentNo === initialReviewer.studentNo,
+    '软停用代改人后历史工时未保留代改人稳定身份。',
+  )
+  assert(
+    runTemporarySql(`SELECT status FROM users WHERE student_no='${initialReviewer.studentNo}';`) === 'INACTIVE',
+    '移出名册的账号未软停用。',
+  )
+  assert(
+    runTemporarySql(`SELECT
+      (SELECT COUNT(*) FROM managed_groups WHERE user_id=(SELECT id FROM users WHERE student_no='${initialReviewer.studentNo}')) +
+      (SELECT COUNT(*) FROM user_groups WHERE user_id=(SELECT id FROM users WHERE student_no='${initialReviewer.studentNo}')) +
+      (SELECT COUNT(*) FROM user_menu_permissions WHERE user_id=(SELECT id FROM users WHERE student_no='${initialReviewer.studentNo}'));`) === '0',
+    '软停用账号仍保留权限或分组关系。',
+  )
+  assert(runTemporarySql("SELECT organization FROM work_groups WHERE name='新媒体组';") === '本科学生会', '新工作组未正确 UPSERT。')
+  assert(runTemporarySql("SELECT COUNT(*) FROM work_groups WHERE name='新闻组';") === '1', '导入不应删除仍被业务引用的旧工作组。')
+  assert(runTemporarySql("SELECT metadata_value FROM system_metadata WHERE metadata_key='personnel_roster_source';") === 'xlsx-import', '导入来源标记缺失。')
+  assert(
+    runTemporarySql("SELECT metadata_value FROM system_metadata WHERE metadata_key='personnel_roster_imported_by_id';") === String(counselor.id),
+    '导入操作人 ID 审计标记不正确。',
+  )
+  assert(
+    runTemporarySql("SELECT metadata_value FROM system_metadata WHERE metadata_key='personnel_roster_imported_by_name';") === counselor.name,
+    '导入操作人姓名审计标记不正确。',
+  )
+
+  const retainedImportedLogin = await expectSuccess('/api/auth/login', {
+    method: 'POST',
+    body: { account: coreMember.studentNo, password: retainedPassword },
+  })
+  assert(retainedImportedLogin.success === true && retainedImportedLogin.user?.id === coreMember.id, '导入覆盖后既有密码未保留。')
+  const newMemberLogin = await expectSuccess('/api/auth/login', {
+    method: 'POST',
+    body: { account: '26370001', password: '123456' },
+  })
+  assert(newMemberLogin.success === true && newMemberLogin.user?.id === importedMember.id, '新增成员无法使用默认密码登录。')
+  assert(newMemberLogin.user?.volunteerNo === 'V-003', '登录响应未返回志愿者编号。')
+  const existingVolunteerConflictWorkbook = createPersonnelWorkbook('existing-volunteer-no-conflict', [
+    ['编号冲突成员', '26370017', '', '13900000119', '', 'V-003', '宣传一部', '新媒体组', ''],
+  ])
+  await expectRejectedPersonnelImport(counselor.id, readFileSync(existingVolunteerConflictWorkbook), 400)
+  const deactivatedLogin = await expectSuccess('/api/auth/login', {
+    method: 'POST',
+    body: { account: initialReviewer.studentNo, password: '123456' },
+  })
+  assert(deactivatedLogin.success === false && deactivatedLogin.user === null, '移出名册的账号不应继续登录。')
+
+  step('重启后验证 Excel 覆盖名册持久化且不会被静态种子复原')
+  await stopBackend()
+  await startBackend()
+  const importedAfterRestart = await expectSuccess('/api/dashboard/bootstrap')
+  assert(
+    importedAfterRestart.users.filter((user) => user.organization === '本科学生会').length === 4,
+    '重启后 Excel 覆盖名册被静态种子改回。',
+  )
+  const retainedAfterRestart = findUser(importedAfterRestart, coreMember.studentNo, 'LEADER')
+  const newMemberAfterRestart = findUser(importedAfterRestart, '26370001', 'CORE_MEMBER')
+  assert(retainedAfterRestart.id === coreMember.id, '重启后既有成员 ID 发生变化。')
+  assert(newMemberAfterRestart.id === importedMember.id, '重启后新增成员 ID 发生变化。')
+  assert(newMemberAfterRestart.volunteerNo === 'V-003', '重启后新成员志愿者编号丢失。')
+  assert(retainedAfterRestart.managedGroups.join('|') === '新媒体组', '重启后副部长负责组丢失。')
+  const historicalHourAfterRestart = importedAfterRestart.workHours.find((item) => item.id === coreHour.id)
+  assert(
+    historicalHourAfterRestart?.userId === coreMember.id &&
+      historicalHourAfterRestart.userVolunteerNo === 'V-002' &&
+      historicalHourAfterRestart.editedById === initialReviewer.id &&
+      historicalHourAfterRestart.editorStudentNo === initialReviewer.studentNo,
+    '名册覆盖重启后历史工时身份字段丢失。',
+  )
+  assert(runTemporarySql('PRAGMA foreign_key_check;') === '', '人员名册导入后存在外键违规。')
 
   console.log('\n[V1] ✅ 全部 API 冒烟测试通过。')
   console.log(`[V1] 正式数据库未被使用：${protectedDatabasePath}`)

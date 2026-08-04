@@ -1,37 +1,42 @@
-import { ref, watchEffect, onMounted, computed } from 'vue'
+import { computed, ref } from 'vue'
 
 type Theme = 'light' | 'dark'
 
+const theme = ref<Theme>('light')
+let isThemeInitialized = false
+
+const getPreferredTheme = (): Theme => {
+  const saved = window.localStorage.getItem('theme') as Theme | null
+  if (saved === 'light' || saved === 'dark') return saved
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
+    ? 'dark'
+    : 'light'
+}
+
+const applyTheme = (value: Theme) => {
+  document.documentElement.classList.remove('light', 'dark')
+  document.documentElement.classList.add(value)
+  document.documentElement.setAttribute('data-theme', value)
+  window.localStorage.setItem('theme', value)
+}
+
+const setTheme = (value: Theme) => {
+  theme.value = value
+  applyTheme(value)
+}
+
+function ensureThemeInitialized() {
+  if (isThemeInitialized) return
+  isThemeInitialized = true
+  setTheme(getPreferredTheme())
+}
+
 export function useTheme() {
-  const theme = ref<Theme>('light')
-
-  const getPreferredTheme = (): Theme => {
-    const saved = window.localStorage.getItem('theme') as Theme | null
-    if (saved === 'light' || saved === 'dark') return saved
-    return window.matchMedia('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light'
-  }
-
-  const applyTheme = (t: Theme) => {
-    document.documentElement.classList.remove('light', 'dark')
-    document.documentElement.classList.add(t)
-    document.documentElement.setAttribute('data-theme', t)
-    window.localStorage.setItem('theme', t)
-  }
+  ensureThemeInitialized()
 
   const toggleTheme = () => {
-    theme.value = theme.value === 'light' ? 'dark' : 'light'
+    setTheme(theme.value === 'light' ? 'dark' : 'light')
   }
-
-  onMounted(() => {
-    theme.value = getPreferredTheme()
-    applyTheme(theme.value)
-  })
-
-  watchEffect(() => {
-    applyTheme(theme.value)
-  })
 
   return {
     theme,

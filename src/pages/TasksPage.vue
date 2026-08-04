@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Archive, ExternalLink, RotateCcw, Search, UsersRound } from '@lucide/vue'
-import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
 import type { ResultDecision, Task, TaskParticipant, TaskPublicationStatus, TaskStatus, User } from '@/types/domain'
@@ -16,6 +15,7 @@ const publicationFilter = ref<TaskPublicationStatus | ''>('')
 const actionMessage = ref('')
 const actionError = ref('')
 const actionBusy = ref(false)
+const detailPanel = ref<HTMLElement | null>(null)
 
 const assignmentGroup = ref('')
 const assignmentParticipants = ref<TaskParticipant[]>([])
@@ -58,13 +58,6 @@ const selectedParticipants = computed(() => selectedTask.value ? store.taskParti
 const selectedHours = computed(() =>
   store.workHourItems.filter((item) => item.taskId === selectedTask.value?.id),
 )
-const selectedSubmissions = computed(() => {
-  const taskId = selectedTask.value?.id
-  if (!taskId) return []
-  return store.submissions
-    .filter((item) => item.taskId === taskId)
-    .sort((left, right) => (right.versionNo ?? right.id) - (left.versionNo ?? left.id))
-})
 const latestSubmission = computed(() => selectedTask.value
   ? store.latestSubmissionForTask(selectedTask.value.id)
   : null)
@@ -136,6 +129,9 @@ watch(selectedTask, (task) => {
   reviewComment.value = ''
   actionMessage.value = ''
   actionError.value = ''
+  void nextTick(() => {
+    if (detailPanel.value) detailPanel.value.scrollTop = 0
+  })
 }, { immediate: true })
 
 function activityTitle(task: Task) {
@@ -289,28 +285,18 @@ async function reopenTask() {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      eyebrow="任务协同"
-      title="任务中心"
-      subtitle="按参与关系查看任务，跟进成果版本、审核进度、工时和归档。"
-    >
-      <template #actions>
-        <div class="flex items-center gap-2 text-xs">
-          <span class="app-tag rounded-md px-2.5 py-1.5">待办 {{ store.pendingTasks.length }}</span>
-          <span class="app-tag rounded-md px-2.5 py-1.5">已完成 {{ store.completedTaskCount }}</span>
-        </div>
-      </template>
-    </PageHeader>
-
+  <div class="space-y-3 md:flex md:h-full md:min-h-0 md:flex-col md:space-y-0 md:gap-3">
     <div
       v-if="store.connectionMessage"
-      class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+      class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
     >
       {{ store.connectionMessage }}
     </div>
 
-    <section class="app-panel overflow-hidden">
+    <section class="app-panel shrink-0 overflow-hidden">
+      <h1 class="sr-only">
+        任务中心
+      </h1>
       <div class="grid gap-2 border-b border-[color:var(--border-soft)] p-3 md:grid-cols-2 xl:grid-cols-[minmax(240px,1fr)_170px_150px_auto]">
         <label class="relative">
           <span class="sr-only">搜索任务</span>
@@ -351,25 +337,29 @@ async function reopenTask() {
             已发布
           </option>
         </select>
-        <button
-          type="button"
-          class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
-          :disabled="!hasActiveFilters"
-          @click="resetFilters"
-        >
-          <RotateCcw class="h-4 w-4" />重置
-        </button>
+        <div class="flex flex-wrap items-center justify-end gap-2 text-xs">
+          <span class="app-tag rounded-md px-2.5 py-1.5">待办 {{ store.pendingTasks.length }}</span>
+          <span class="app-tag rounded-md px-2.5 py-1.5">已完成 {{ store.completedTaskCount }}</span>
+          <button
+            type="button"
+            class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
+            :disabled="!hasActiveFilters"
+            @click="resetFilters"
+          >
+            <RotateCcw class="h-4 w-4" />重置
+          </button>
+        </div>
       </div>
     </section>
 
-    <div class="grid items-start gap-4 md:grid-cols-[minmax(220px,0.7fr)_minmax(0,1.3fr)]">
-      <section class="app-panel min-w-0 overflow-hidden md:sticky md:top-20">
-        <header class="border-b border-[color:var(--border-soft)] px-4 py-3 text-xs text-[color:var(--text-secondary)]">
+    <div class="grid min-h-0 flex-1 gap-3 md:grid-cols-[minmax(220px,0.7fr)_minmax(0,1.3fr)] md:items-stretch md:overflow-hidden">
+      <section class="app-panel min-w-0 overflow-hidden md:flex md:h-full md:min-h-0 md:flex-col">
+        <header class="shrink-0 border-b border-[color:var(--border-soft)] px-4 py-3 text-xs text-[color:var(--text-secondary)]">
           当前显示 {{ filteredTasks.length }} 项
         </header>
         <div
           v-if="filteredTasks.length"
-          class="grid gap-2 p-3 sm:grid-cols-2 md:max-h-[720px] md:grid-cols-1 md:overflow-y-auto"
+          class="app-scroll-area grid content-start gap-2 p-3 sm:grid-cols-2 md:min-h-0 md:flex-1 md:grid-cols-1 md:overflow-y-auto"
         >
           <button
             v-for="task in filteredTasks"
@@ -398,7 +388,7 @@ async function reopenTask() {
         </div>
         <div
           v-else
-          class="px-4 py-14 text-center text-sm text-[color:var(--text-secondary)]"
+          class="px-4 py-14 text-center text-sm text-[color:var(--text-secondary)] md:flex md:min-h-0 md:flex-1 md:items-center md:justify-center"
         >
           没有匹配的任务。
         </div>
@@ -406,7 +396,8 @@ async function reopenTask() {
 
       <article
         v-if="selectedTask"
-        class="app-panel min-w-0 overflow-hidden"
+        ref="detailPanel"
+        class="app-panel app-scroll-area min-w-0 overflow-hidden md:h-full md:min-h-0 md:overflow-y-auto"
       >
         <header class="border-b border-[color:var(--border-soft)] px-4 py-4 sm:px-5">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -447,13 +438,6 @@ async function reopenTask() {
               截止时间
             </dt><dd class="mt-1 font-medium">
               {{ selectedTask.deadline }}
-            </dd>
-          </div>
-          <div>
-            <dt class="app-text-soft">
-              优先级
-            </dt><dd class="mt-1">
-              {{ selectedTask.priority }}
             </dd>
           </div>
           <div>
@@ -519,88 +503,6 @@ async function reopenTask() {
             class="app-text-muted text-xs"
           >
             尚未分配参与人。
-          </p>
-        </section>
-
-        <section class="border-b border-[color:var(--border-soft)] px-4 py-4 sm:px-5">
-          <div class="mb-3 flex items-center justify-between gap-3">
-            <div>
-              <h3 class="text-sm font-semibold">
-                成果版本与审核进度
-              </h3>
-              <p class="app-text-muted mt-1 text-xs">
-                部长初审 → 主席 / 部长复审；复审通过后默认完成，辅导员可补充确认意见。
-              </p>
-            </div>
-            <span class="app-tag shrink-0 rounded px-2 py-1 text-xs">{{ selectedSubmissions.length }} 个版本</span>
-          </div>
-          <div
-            v-if="selectedSubmissions.length"
-            class="space-y-2"
-          >
-            <article
-              v-for="submission in selectedSubmissions"
-              :key="submission.id"
-              class="rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-3"
-            >
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <strong class="block truncate text-sm">V{{ submission.versionNo ?? 1 }} · {{ submission.fileName }}</strong>
-                  <p class="app-text-muted mt-1 text-xs">
-                    {{ submission.submitterName }} · {{ submission.submittedAt }}
-                  </p>
-                </div>
-                <StatusChip :label="submission.status" />
-              </div>
-              <a
-                v-if="submission.link"
-                :href="submission.link"
-                target="_blank"
-                rel="noreferrer"
-                class="mt-2 flex max-w-full items-center gap-1 truncate text-xs text-[color:var(--accent)] hover:underline"
-              ><ExternalLink class="h-3.5 w-3.5 shrink-0" />{{ submission.link }}</a>
-              <div
-                v-if="submission.reviews?.length"
-                class="mt-3 space-y-2 border-t border-[color:var(--border-soft)] pt-3"
-              >
-                <div
-                  v-for="review in submission.reviews"
-                  :key="review.id"
-                  class="grid gap-1 text-xs sm:grid-cols-[minmax(110px,0.6fr)_minmax(0,1.4fr)]"
-                >
-                  <p class="font-medium">
-                    {{ review.stage }} · {{ review.decision }}
-                  </p>
-                  <div class="app-text-muted min-w-0">
-                    <p>{{ review.reviewerName }} · {{ review.reviewedAt }}</p>
-                    <p
-                      v-if="review.comment"
-                      class="mt-0.5 leading-5"
-                    >
-                      {{ review.comment }}
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <p
-                v-else-if="submission.reviewComment"
-                class="app-text-muted mt-2 text-xs leading-5"
-              >
-                {{ submission.reviewedBy || '审核人' }}：{{ submission.reviewComment }}
-              </p>
-              <p
-                v-if="submission.counselorDecision && submission.counselorDecision !== '未操作' && !submission.reviews?.some((review) => review.stage.startsWith('辅导员'))"
-                class="mt-2 text-xs text-[color:var(--text-secondary)]"
-              >
-                辅导员意见：{{ submission.counselorDecision }}<span v-if="submission.counselorComment"> · {{ submission.counselorComment }}</span>
-              </p>
-            </article>
-          </div>
-          <p
-            v-else
-            class="app-text-muted text-xs"
-          >
-            暂无成果版本。
           </p>
         </section>
 

@@ -88,22 +88,12 @@ async function savePublishDate(entryId: number) {
 </script>
 
 <template>
-  <div>
-    <PageHeader
-      eyebrow="宣传协同"
-      title="宣传日历"
-      :subtitle="canManageCalendar ? '辅导员、主席和部长查看全部排期，并可维护预计发布日期。' : '统一查看全部宣传任务的发布时间与当前进度。'"
-    >
-      <template #actions>
-        <span class="app-tag inline-flex h-8 items-center rounded-md px-3 text-xs font-medium">
-          共 {{ store.calendarEntries.length }} 项
-        </span>
-      </template>
-    </PageHeader>
+  <div class="space-y-3">
+    <PageHeader title="宣传日历" />
 
     <section class="app-panel overflow-hidden rounded-xl">
-      <div class="border-b border-[color:var(--border-soft)] p-3 sm:p-4">
-        <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_180px_180px_auto]">
+      <div class="border-b border-[color:var(--border-soft)] p-3">
+        <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_180px_180px_auto]">
           <label class="relative block">
             <span class="sr-only">搜索宣传任务</span>
             <Search
@@ -113,7 +103,7 @@ async function savePublishDate(entryId: number) {
             <input
               v-model="keyword"
               type="search"
-              class="app-input h-10 w-full rounded-lg pr-3 pl-9 text-sm"
+              class="app-input h-9 w-full rounded-md pr-3 pl-9 text-sm"
               placeholder="搜索活动、任务、工作组或成员"
             >
           </label>
@@ -123,7 +113,7 @@ async function savePublishDate(entryId: number) {
             <input
               v-model="month"
               type="month"
-              class="app-input h-10 w-full rounded-lg px-3 text-sm"
+              class="app-input h-9 w-full rounded-md px-3 text-sm"
               aria-label="筛选发布月份"
             >
           </label>
@@ -132,7 +122,7 @@ async function savePublishDate(entryId: number) {
             <span class="sr-only">筛选任务状态</span>
             <select
               v-model="status"
-              class="app-input h-10 w-full rounded-lg px-3 text-sm"
+              class="app-input h-9 w-full rounded-md px-3 text-sm"
               aria-label="筛选任务状态"
             >
               <option value="">
@@ -150,7 +140,7 @@ async function savePublishDate(entryId: number) {
 
           <button
             type="button"
-            class="btn-secondary btn-action inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm"
+            class="btn-secondary btn-action inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
             :disabled="!hasActiveFilters"
             @click="resetFilters"
           >
@@ -162,7 +152,7 @@ async function savePublishDate(entryId: number) {
 
       <div class="flex items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-4 py-2.5">
         <p class="app-text-muted text-xs">
-          当前显示 {{ calendarRows.length }} 项
+          当前显示 {{ calendarRows.length }} / {{ store.calendarEntries.length }} 项
         </p>
         <p class="app-text-soft hidden text-xs sm:block">
           只读共享视图

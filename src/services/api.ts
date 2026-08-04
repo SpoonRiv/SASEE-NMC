@@ -6,6 +6,7 @@ import type {
   LoginResponse,
   MenuPermissionCode,
   Notification,
+  PersonnelImportResult,
   PublishTaskInput,
   PublishTaskResult,
   ResultDecision,
@@ -188,6 +189,16 @@ export function updateRoleMenuPermissionsApi(
       permissionCodes: permissionCodes.join('|'),
       operatorId,
     }),
+  })
+}
+
+export function importPersonnelRosterApi(file: File, operatorId: number) {
+  return request<PersonnelImportResult>(`/api/organizations/personnel/import?operatorId=${operatorId}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    },
+    body: file,
   })
 }
 

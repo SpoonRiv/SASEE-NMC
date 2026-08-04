@@ -10,6 +10,7 @@ import org.sasee.nmc.model.ApiModels.LoginResponse;
 import org.sasee.nmc.model.ApiModels.Notification;
 import org.sasee.nmc.model.ApiModels.OrganizationPayload;
 import org.sasee.nmc.model.ApiModels.OrganizationSummary;
+import org.sasee.nmc.model.ApiModels.PersonnelImportResult;
 import org.sasee.nmc.model.ApiModels.PublishTaskResult;
 import org.sasee.nmc.model.ApiModels.PerformanceItem;
 import org.sasee.nmc.model.ApiModels.ReportItem;
@@ -64,8 +65,12 @@ public class MediaCenterService {
     );
     private static final Path SCHEMA_SQL_PATH = Path.of("api", "database", "schema.sql");
     private static final Path USERS_PERMISSIONS_SQL_PATH = Path.of("api", "database", "seeds", "users_permissions.sql");
+    private static final Path PERSONNEL_ROSTER_SQL_PATH = Path.of("api", "database", "seeds", "personnel_roster.sql");
+    private static final Path LEGACY_PERSONNEL_REDIRECT_SQL_PATH = Path.of(
+        "api", "database", "seeds", "known_legacy_personnel_redirect.sql"
+    );
     private static final Path CALENDAR_SEED_SQL_PATH = Path.of("api", "database", "seeds", "calendar_entries.sql");
-    private static final List<String> WORK_GROUP_ORDER = List.of("机动组");
+    private static final List<String> WORK_GROUP_ORDER = List.of("新闻组", "摄影组", "设计组", "专栏组", "节庆组", "机动组");
     private static final List<String> ROLE_ORDER = List.of("COUNSELOR", "MINISTER", "LEADER", "CORE_MEMBER");
     private static final List<String> MENU_PERMISSION_ORDER = List.of(
         "ORGANIZATION", "ACTIVITIES", "CALENDAR", "PUBLISH_TASK",
@@ -90,15 +95,15 @@ public class MediaCenterService {
     private final List<OrganizationSummary> organizations = List.of(
         new OrganizationSummary(
             "本科学生会",
-            "当前录入 7 个真实测试账号。主席和部长按组织统筹，魏猛宇负责机动组，贾溪湍参加机动组。",
-            List.of("学生会主席", "宣传一部部长", "宣传二部部长")
+            "人员名册通过标准 Excel 模板覆盖维护，包含主席团、宣传一部、宣传二部及各工作组。",
+            List.of("主席团", "宣传一部", "宣传二部")
         )
     );
     private final List<RoleMatrixRow> roleMatrix = List.of(
         new RoleMatrixRow("辅导员", "学院老师", "全部组织、全部任务、全部工时", "正式发布、权限配置、进度监管、统计与重开"),
-        new RoleMatrixRow("主席和部长", "主席、部长", "本科学生会组织范围", "创建草稿、分组分人、工时审核、归档"),
-        new RoleMatrixRow("组长", "机动组组长", "负责的工作组", "分配本组骨干、进度跟进、本人参与任务"),
-        new RoleMatrixRow("骨干", "机动组骨干", "本人参与的任务", "更新进度、填报工时")
+        new RoleMatrixRow("主席部长", "副主席、部长、负责人", "本科学生会组织范围", "创建草稿、分组分人、工时审核、归档"),
+        new RoleMatrixRow("副部长", "各工作组副部长", "负责的工作组", "分配本组成员、进度跟进、本人参与任务"),
+        new RoleMatrixRow("成员", "本科学生会成员", "本人参与的任务", "更新进度、填报工时")
     );
 
     public MediaCenterService() {
@@ -124,6 +129,214 @@ public class MediaCenterService {
     public OrganizationPayload getOrganizationPayload() {
         refreshIdentityData();
         return new OrganizationPayload(organizations, workGroups, roleMatrix, getRolePermissions());
+    }
+
+    public synchronized PersonnelImportResult importPersonnelWorkbook(Long operatorId, byte[] workbookBytes) {
+        IdentityAccount operator = requireRole(operatorId, "COUNSELOR");
+        PersonnelWorkbookParser.ParsedWorkbook workbook = PersonnelWorkbookParser.parse(workbookBytes);
+        validatePersonnelImportConflicts(workbook);
+
+        Map<String, Integer> roleCounts = new LinkedHashMap<>();
+        roleCounts.put("MINISTER", 0);
+        roleCounts.put("LEADER", 0);
+        roleCounts.put("CORE_MEMBER", 0);
+        workbook.rows().forEach(row -> roleCounts.compute(row.role(), (role, count) -> count == null ? 1 : count + 1));
+
+        StringBuilder values = new StringBuilder();
+        for (int index = 0; index < workbook.rows().size(); index++) {
+            PersonnelWorkbookParser.PersonnelRow row = workbook.rows().get(index);
+            if (index > 0) {
+                values.append(",\n");
+            }
+            values.append("(")
+                .append(index + 1).append(",'").append(escapeSql(row.name())).append("','")
+                .append(escapeSql(row.studentNo())).append("','").append(escapeSql(row.volunteerNo())).append("','")
+                .append(escapeSql(row.phone())).append("','")
+                .append(escapeSql(row.department())).append("','").append(escapeSql(row.role())).append("','")
+                .append(escapeSql(row.identityTag())).append("','").append(escapeSql(row.groupOne())).append("','")
+                .append(escapeSql(row.groupTwo())).append("')");
+        }
+
+        String importVersion = "xlsx-import-" + currentTimestamp();
+        String sql = """
+            .bail on
+            .timeout 5000
+            PRAGMA foreign_keys=ON;
+            BEGIN IMMEDIATE;
+
+            CREATE TEMP TABLE personnel_import (
+                sort_order INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                student_no TEXT NOT NULL UNIQUE,
+                volunteer_no TEXT NOT NULL DEFAULT '' CHECK(length(volunteer_no)<=64),
+                phone TEXT NOT NULL,
+                department TEXT NOT NULL,
+                role TEXT NOT NULL,
+                identity_tag TEXT NOT NULL,
+                group_one TEXT NOT NULL DEFAULT '',
+                group_two TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO personnel_import (
+                sort_order,name,student_no,volunteer_no,phone,department,role,identity_tag,group_one,group_two
+            ) VALUES
+            """ + values + ";\n" + """
+            CREATE UNIQUE INDEX personnel_import_volunteer_no_unique
+            ON personnel_import(volunteer_no) WHERE volunteer_no<>'';
+
+            CREATE TEMP TABLE personnel_import_guard (
+                conflict_count INTEGER NOT NULL CHECK (conflict_count=0)
+            );
+            INSERT INTO personnel_import_guard
+            SELECT COUNT(*)
+            FROM users existing
+            JOIN personnel_import imported
+              ON existing.student_no=imported.student_no
+              OR existing.login_name=imported.student_no
+              OR existing.name=imported.name
+              OR (imported.volunteer_no<>'' AND existing.volunteer_no=imported.volunteer_no)
+            WHERE (existing.student_no=imported.student_no
+                      AND (existing.role='COUNSELOR' OR existing.organization<>'本科学生会'))
+               OR (existing.login_name=imported.student_no AND existing.student_no<>imported.student_no)
+               OR (existing.name=imported.name AND existing.status='ACTIVE'
+                      AND (existing.role='COUNSELOR' OR existing.organization<>'本科学生会'))
+               OR (imported.volunteer_no<>'' AND existing.volunteer_no=imported.volunteer_no
+                      AND existing.student_no<>imported.student_no);
+            INSERT INTO personnel_import_guard
+            SELECT COUNT(*)
+            FROM work_groups existing
+            JOIN (
+                SELECT group_one AS group_name FROM personnel_import
+                WHERE role='LEADER' AND group_one<>''
+                UNION
+                SELECT group_one FROM personnel_import WHERE role='CORE_MEMBER' AND group_one<>''
+                UNION
+                SELECT group_two FROM personnel_import WHERE role='CORE_MEMBER' AND group_two<>''
+            ) imported_groups ON imported_groups.group_name=existing.name
+            WHERE existing.organization<>'本科学生会';
+
+            CREATE TEMP TABLE personnel_import_stats AS
+            SELECT
+                (SELECT COUNT(*) FROM personnel_import imported
+                 WHERE NOT EXISTS (SELECT 1 FROM users existing WHERE existing.student_no=imported.student_no))
+                    AS inserted_count,
+                (SELECT COUNT(*) FROM personnel_import imported
+                 WHERE EXISTS (SELECT 1 FROM users existing WHERE existing.student_no=imported.student_no))
+                    AS updated_count,
+                (SELECT COUNT(*) FROM users existing
+                 WHERE existing.organization='本科学生会' AND existing.role<>'COUNSELOR'
+                   AND existing.status='ACTIVE'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM personnel_import imported WHERE imported.student_no=existing.student_no
+                   )) AS deactivated_count;
+
+            INSERT INTO work_groups(name,organization)
+            SELECT group_name,'本科学生会'
+            FROM (
+                SELECT group_one AS group_name FROM personnel_import
+                WHERE role='LEADER' AND group_one<>''
+                UNION
+                SELECT group_one FROM personnel_import WHERE role='CORE_MEMBER' AND group_one<>''
+                UNION
+                SELECT group_two FROM personnel_import WHERE role='CORE_MEMBER' AND group_two<>''
+            )
+            WHERE group_name<>''
+            ON CONFLICT(name) DO UPDATE SET organization=excluded.organization;
+
+            UPDATE users
+            SET name=(SELECT imported.name FROM personnel_import imported WHERE imported.student_no=users.student_no),
+                login_name=student_no,
+                volunteer_no=(SELECT imported.volunteer_no FROM personnel_import imported WHERE imported.student_no=users.student_no),
+                phone=(SELECT imported.phone FROM personnel_import imported WHERE imported.student_no=users.student_no),
+                role=(SELECT imported.role FROM personnel_import imported WHERE imported.student_no=users.student_no),
+                post_name=(SELECT imported.department FROM personnel_import imported WHERE imported.student_no=users.student_no),
+                identity_tag=(SELECT imported.identity_tag FROM personnel_import imported WHERE imported.student_no=users.student_no),
+                organization='本科学生会',
+                status='ACTIVE'
+            WHERE EXISTS (SELECT 1 FROM personnel_import imported WHERE imported.student_no=users.student_no);
+
+            INSERT INTO users (
+                name,student_no,volunteer_no,login_name,password_hash,phone,role,post_name,identity_tag,organization,status
+            )
+            SELECT imported.name,imported.student_no,imported.volunteer_no,imported.student_no,
+                   '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92',
+                   imported.phone,imported.role,imported.department,imported.identity_tag,
+                   '本科学生会','ACTIVE'
+            FROM personnel_import imported
+            WHERE NOT EXISTS (SELECT 1 FROM users existing WHERE existing.student_no=imported.student_no)
+            ORDER BY imported.sort_order;
+
+            UPDATE users
+            SET status='INACTIVE'
+            WHERE organization='本科学生会' AND role<>'COUNSELOR' AND status='ACTIVE'
+              AND NOT EXISTS (
+                  SELECT 1 FROM personnel_import imported WHERE imported.student_no=users.student_no
+              );
+
+            DELETE FROM managed_groups
+            WHERE user_id IN (
+                SELECT users.id FROM users JOIN personnel_import ON personnel_import.student_no=users.student_no
+                UNION
+                SELECT id FROM users WHERE organization='本科学生会' AND status='INACTIVE'
+            );
+            DELETE FROM user_groups
+            WHERE user_id IN (
+                SELECT users.id FROM users JOIN personnel_import ON personnel_import.student_no=users.student_no
+                UNION
+                SELECT id FROM users WHERE organization='本科学生会' AND status='INACTIVE'
+            );
+            DELETE FROM user_menu_permissions
+            WHERE user_id IN (
+                SELECT users.id FROM users JOIN personnel_import ON personnel_import.student_no=users.student_no
+                UNION
+                SELECT id FROM users WHERE organization='本科学生会' AND status='INACTIVE'
+            );
+
+            INSERT INTO managed_groups(user_id,group_name,sort_order)
+            SELECT users.id,imported.group_one,1
+            FROM personnel_import imported JOIN users ON users.student_no=imported.student_no
+            WHERE imported.role='LEADER' AND imported.group_one<>'';
+
+            INSERT INTO user_groups(user_id,group_id)
+            SELECT users.id,work_groups.id
+            FROM personnel_import imported
+            JOIN users ON users.student_no=imported.student_no
+            JOIN work_groups ON work_groups.name=imported.group_one
+            WHERE imported.role='CORE_MEMBER' AND imported.group_one<>''
+            UNION
+            SELECT users.id,work_groups.id
+            FROM personnel_import imported
+            JOIN users ON users.student_no=imported.student_no
+            JOIN work_groups ON work_groups.name=imported.group_two
+            WHERE imported.role='CORE_MEMBER' AND imported.group_two<>'';
+
+            INSERT OR REPLACE INTO system_metadata(metadata_key,metadata_value,updated_at)
+            VALUES
+                ('personnel_roster_source','xlsx-import',CURRENT_TIMESTAMP),
+                ('personnel_roster_version','""" + escapeSql(importVersion) + "',CURRENT_TIMESTAMP),\n"
+            + "    ('personnel_roster_imported_by_id','" + operator.id() + "',CURRENT_TIMESTAMP),\n"
+            + "    ('personnel_roster_imported_by_name','" + escapeSql(operator.name()) + "',CURRENT_TIMESTAMP);\n" + """
+
+            SELECT '__PERSONNEL_IMPORT_RESULT__|'
+                || inserted_count || '|' || updated_count || '|' || deactivated_count
+            FROM personnel_import_stats;
+            DROP TABLE personnel_import_stats;
+            DROP TABLE personnel_import_guard;
+            DROP TABLE personnel_import;
+            COMMIT;
+            """;
+
+        String output = applySqlScriptWithOutput(sql);
+        String resultLine = output.lines().filter(line -> line.startsWith("__PERSONNEL_IMPORT_RESULT__|"))
+            .findFirst().orElseThrow(() -> new IllegalStateException("人员名册导入未返回统计结果。"));
+        String[] counts = resultLine.split("\\|", -1);
+        if (counts.length != 4) {
+            throw new IllegalStateException("人员名册导入统计结果格式无效。");
+        }
+        refreshIdentityData();
+        return new PersonnelImportResult(
+            workbook.rows().size(), Integer.parseInt(counts[1]), Integer.parseInt(counts[2]),
+            Integer.parseInt(counts[3]), Map.copyOf(roleCounts), workbook.groupNames(), workbook.warnings()
+        );
     }
 
     public ReportsPayload getReportsPayload() {
@@ -255,8 +468,11 @@ public class MediaCenterService {
 
     public List<WorkHour> getWorkHours() {
         String sql = """
-            SELECT w.id, w.task_id, owner.name, w.hours, w.work_date, w.review_status,
-                   w.review_comment, w.description, COALESCE(editor.name, ''), w.edit_reason,
+            SELECT w.id, w.task_id, owner.id, owner.name, owner.student_no, owner.volunteer_no,
+                   owner.organization, owner.post_name, w.hours, w.work_date, w.review_status,
+                   w.review_comment, w.description, COALESCE(editor.id, 0), COALESCE(editor.name, ''),
+                   COALESCE(editor.student_no, ''), COALESCE(editor.volunteer_no, ''),
+                   COALESCE(editor.organization, ''), COALESCE(editor.post_name, ''), w.edit_reason,
                    w.credited_hours, w.editor_credited_hours
             FROM work_hours w
             JOIN users owner ON owner.id = w.user_id
@@ -264,9 +480,12 @@ public class MediaCenterService {
             ORDER BY w.work_date, w.id;
             """;
         return runQuery(sql).stream().map(line -> line.split("\t", -1)).map(columns -> new WorkHour(
-            Long.parseLong(columns[0]), Long.parseLong(columns[1]), columns[2], Double.parseDouble(columns[3]),
-            columns[4], columns[5], columns[6], columns[7], columns[8], columns[9],
-            Double.parseDouble(columns[10]), Double.parseDouble(columns[11])
+            Long.parseLong(columns[0]), Long.parseLong(columns[1]), Long.parseLong(columns[2]),
+            columns[3], columns[4], columns[5], columns[6], columns[7], Double.parseDouble(columns[8]),
+            columns[9], columns[10], columns[11], columns[12],
+            "0".equals(columns[13]) ? null : Long.parseLong(columns[13]),
+            columns[14], columns[15], columns[16], columns[17], columns[18], columns[19],
+            Double.parseDouble(columns[20]), Double.parseDouble(columns[21])
         )).toList();
     }
 
@@ -1457,6 +1676,82 @@ public class MediaCenterService {
         return counts.entrySet().stream().map(item -> new ReportItem(item.getKey(), item.getValue())).toList();
     }
 
+    private void validatePersonnelImportConflicts(PersonnelWorkbookParser.ParsedWorkbook workbook) {
+        Set<String> studentNumbers = workbook.rows().stream()
+            .map(PersonnelWorkbookParser.PersonnelRow::studentNo)
+            .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Map<String, String> volunteerNumberOwners = workbook.rows().stream()
+            .filter(row -> !row.volunteerNo().isEmpty())
+            .collect(java.util.stream.Collectors.toMap(
+                PersonnelWorkbookParser.PersonnelRow::volunteerNo,
+                PersonnelWorkbookParser.PersonnelRow::studentNo,
+                (existing, duplicate) -> existing,
+                LinkedHashMap::new
+            ));
+        Set<String> importedNames = workbook.rows().stream()
+            .map(PersonnelWorkbookParser.PersonnelRow::name)
+            .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        String studentList = sqlStringList(studentNumbers);
+        String nameList = sqlStringList(importedNames);
+        String volunteerNumberCondition = volunteerNumberOwners.isEmpty()
+            ? ""
+            : " OR volunteer_no IN (" + sqlStringList(volunteerNumberOwners.keySet()) + ")";
+        String sql = """
+            SELECT name,student_no,login_name,role,organization,status,volunteer_no
+            FROM users
+            WHERE student_no IN (%s) OR login_name IN (%s)
+               OR (status='ACTIVE' AND name IN (%s))%s;
+            """.formatted(studentList, studentList, nameList, volunteerNumberCondition);
+        for (String line : runQuery(sql)) {
+            String[] columns = line.split("\\t", -1);
+            String existingName = columns[0];
+            String existingStudentNo = columns[1];
+            String existingLogin = columns[2];
+            String existingRole = columns[3];
+            String existingOrganization = columns[4];
+            boolean active = "ACTIVE".equals(columns[5]);
+            String existingVolunteerNo = columns[6];
+            boolean protectedAccount = "COUNSELOR".equals(existingRole)
+                || !"本科学生会".equals(existingOrganization);
+
+            if (studentNumbers.contains(existingStudentNo) && protectedAccount) {
+                throw new IllegalArgumentException("学号 " + existingStudentNo
+                    + " 已属于辅导员或其他组织账号，不能导入为本科学生会成员。");
+            }
+            if (studentNumbers.contains(existingLogin) && !existingStudentNo.equals(existingLogin)) {
+                throw new IllegalArgumentException("学号 " + existingLogin
+                    + " 与现有账号登录名冲突，无法导入。");
+            }
+            if (active && importedNames.contains(existingName) && protectedAccount) {
+                throw new IllegalArgumentException("姓名“" + existingName
+                    + "”与现有辅导员或其他组织账号重名，无法导入。");
+            }
+            String importedStudentNo = volunteerNumberOwners.get(existingVolunteerNo);
+            if (importedStudentNo != null && !importedStudentNo.equals(existingStudentNo)) {
+                throw new IllegalArgumentException("志愿者编号“" + existingVolunteerNo
+                    + "”已属于其他账号，无法导入。");
+            }
+        }
+
+        if (!workbook.groupNames().isEmpty()) {
+            String groupList = sqlStringList(new LinkedHashSet<>(workbook.groupNames()));
+            List<String> conflicts = runQuery("""
+                SELECT name FROM work_groups
+                WHERE name IN (%s) AND organization<>'本科学生会'
+                ORDER BY name;
+                """.formatted(groupList));
+            if (!conflicts.isEmpty()) {
+                throw new IllegalArgumentException("工作组“" + conflicts.getFirst()
+                    + "”已属于其他组织，不能覆盖导入。");
+            }
+        }
+    }
+
+    private String sqlStringList(Set<String> values) {
+        return values.stream().map(value -> "'" + escapeSql(value) + "'")
+            .collect(java.util.stream.Collectors.joining(","));
+    }
+
     private void ensureDatabase() {
         try {
             Files.createDirectories(SQLITE_DB_PATH.getParent());
@@ -1467,6 +1762,7 @@ public class MediaCenterService {
                 ensureUserIdentityTagColumn();
             }
             ensureV1SchemaColumns();
+            ensurePersonnelRoster();
             ensureDefaultMenuPermissions();
             ensureRoleMenuPermissions();
             ensureMinisterDraftPermission();
@@ -1474,6 +1770,7 @@ public class MediaCenterService {
             migrateKnownLegacyCalendarPublishers();
             migrateKnownLegacyDemoWorkflow();
             ensureHistoricalSubmissionCompatibility();
+            applySqlFile(LEGACY_PERSONNEL_REDIRECT_SQL_PATH);
             markInitialSeedApplied();
         } catch (IOException exception) {
             throw new IllegalStateException("初始化 SQLite 数据库失败", exception);
@@ -1487,6 +1784,15 @@ public class MediaCenterService {
         return !"0".equals(runScalarQuery("""
             SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';
             """));
+    }
+
+    private void ensurePersonnelRoster() throws IOException {
+        String source = runScalarQuery("""
+            SELECT metadata_value FROM system_metadata WHERE metadata_key='personnel_roster_source';
+            """);
+        if (!"xlsx-import".equals(source)) {
+            applySqlFile(PERSONNEL_ROSTER_SQL_PATH);
+        }
     }
 
     private void initializeNewDatabase() throws IOException {
@@ -1507,6 +1813,16 @@ public class MediaCenterService {
     }
 
     private void ensureV1SchemaColumns() {
+        if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='volunteer_no';"))) {
+            applySqlScript("""
+                ALTER TABLE users ADD COLUMN volunteer_no TEXT NOT NULL DEFAULT ''
+                CHECK(length(volunteer_no)<=64);
+                """);
+        }
+        applySqlScript("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_volunteer_no_nonempty
+            ON users(volunteer_no) WHERE volunteer_no<>'';
+            """);
         if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('calendar_entries') WHERE name='task_id';"))) {
             applySqlScript("ALTER TABLE calendar_entries ADD COLUMN task_id INTEGER REFERENCES tasks(id);");
         }
@@ -1821,57 +2137,57 @@ public class MediaCenterService {
         return transactionSql("""
             INSERT INTO activities (id,title,organization,column_name,status,planned_publish_time,actual_publish_time,owner_user_id,summary,created_by)
             VALUES
-              (101,'学院品牌活动专题宣传','本科学生会','学院重点活动','推进中','2026-09-18','2026-09-18',(SELECT id FROM users WHERE student_no='24374189'),'学院品牌活动的新闻、摄影和设计协同宣传。',(SELECT id FROM users WHERE student_no='ZY2403127')),
-              (102,'新生季专题推送','本科学生会','迎新专题','待发布','2026-09-23',NULL,(SELECT id FROM users WHERE student_no='24374189'),'迎新专题推送及配套视觉物料。',(SELECT id FROM users WHERE student_no='ZY2403127')),
-              (103,'学院专栏月度归档','本科学生会','专栏汇编','已归档','2026-09-10','2026-09-10',(SELECT id FROM users WHERE student_no='24374189'),'汇总学院专栏内容并保留完整归档记录。',(SELECT id FROM users WHERE student_no='ZY2403127'));
+              (101,'学院品牌活动专题宣传','本科学生会','学院重点活动','推进中','2026-09-18','2026-09-18',(SELECT id FROM users WHERE student_no='22374245'),'学院品牌活动的新闻、摄影和设计协同宣传。',(SELECT id FROM users WHERE student_no='ZY2403127')),
+              (102,'新生季专题推送','本科学生会','迎新专题','待发布','2026-09-23',NULL,(SELECT id FROM users WHERE student_no='22374245'),'迎新专题推送及配套视觉物料。',(SELECT id FROM users WHERE student_no='ZY2403127')),
+              (103,'学院专栏月度归档','本科学生会','专栏汇编','已归档','2026-09-10','2026-09-10',(SELECT id FROM users WHERE student_no='22374245'),'汇总学院专栏内容并保留完整归档记录。',(SELECT id FROM users WHERE student_no='ZY2403127'));
 
             INSERT INTO tasks (id,activity_id,task_name,description,task_type,group_id,status,publication_status,publish_date,deadline,need_work_hour,priority,review_stage,archive_link,archive_title,created_by,primary_assignee_id,archived_at)
             VALUES
-              (201,101,'学院品牌活动新闻稿统稿','完成活动新闻稿统稿。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'待整理归档','已发布','2026-09-18','2026-09-18 18:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (202,101,'活动摄影直播图整理','整理活动摄影直播图片。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-18','2026-09-18 21:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (203,102,'迎新主题海报版式设计','完成迎新主题海报版式。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 16:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (204,103,'学院专栏月度归档整理','整理学院专栏月度归档。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-10','2026-09-11 18:00',1,'低','已通过','https://news.example.edu.cn/column-archive','专栏归档下载页',(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),CURRENT_TIMESTAMP),
-              (205,101,'校庆推文头图补字','完成校庆推文头图补字。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-16','2026-09-16 18:00',1,'低','已通过','https://mp.weixin.qq.com/s/example-cover-finish','校庆推文头图终版',(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),CURRENT_TIMESTAMP),
-              (206,103,'学院人物采访提纲整理','整理学院人物采访提纲。','采访',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-21','2026-09-21 20:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (207,102,'新生手册封面尺寸适配','适配新生手册封面尺寸。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 18:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (208,101,'讲座现场补拍选图','完成讲座现场补拍和选图。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-24','2026-09-24 21:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (209,102,'活动快讯推文排版复核','复核活动快讯推文排版。','推文',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-24','2026-09-24 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (210,102,'宣传图文封面复核','复核宣传图文封面。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-25','2026-09-25 18:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL),
-              (211,101,'讲座速记整理与校对','整理并校对讲座速记。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-25','2026-09-25 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='25373171'),NULL);
+              (201,101,'学院品牌活动新闻稿统稿','完成活动新闻稿统稿。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'待整理归档','已发布','2026-09-18','2026-09-18 18:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (202,101,'活动摄影直播图整理','整理活动摄影直播图片。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-18','2026-09-18 21:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (203,102,'迎新主题海报版式设计','完成迎新主题海报版式。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 16:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (204,103,'学院专栏月度归档整理','整理学院专栏月度归档。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-10','2026-09-11 18:00',1,'低','已通过','https://news.example.edu.cn/column-archive','专栏归档下载页',(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),CURRENT_TIMESTAMP),
+              (205,101,'校庆推文头图补字','完成校庆推文头图补字。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-16','2026-09-16 18:00',1,'低','已通过','https://mp.weixin.qq.com/s/example-cover-finish','校庆推文头图终版',(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),CURRENT_TIMESTAMP),
+              (206,103,'学院人物采访提纲整理','整理学院人物采访提纲。','采访',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-21','2026-09-21 20:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (207,102,'新生手册封面尺寸适配','适配新生手册封面尺寸。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 18:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (208,101,'讲座现场补拍选图','完成讲座现场补拍和选图。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-24','2026-09-24 21:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (209,102,'活动快讯推文排版复核','复核活动快讯推文排版。','推文',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-24','2026-09-24 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (210,102,'宣传图文封面复核','复核宣传图文封面。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-25','2026-09-25 18:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (211,101,'讲座速记整理与校对','整理并校对讲座速记。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-25','2026-09-25 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL);
 
             INSERT INTO submissions(
                 id,task_id,submitter_user_id,version_no,type,submitted_at,status,file_name,link,
                 review_stage,review_comment,reviewed_by,created_at
             ) VALUES
-              (301,201,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-18 16:00','已通过','','https://example.edu/results/201','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-18 16:00'),
-              (302,202,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-18 19:00','已通过','','https://example.edu/results/202','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-18 19:00'),
-              (303,203,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-23 14:00','已通过','','https://example.edu/results/203','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-23 14:00'),
-              (304,204,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-11 16:00','已通过','','https://example.edu/results/204','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-11 16:00'),
-              (305,205,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-16 16:00','已通过','','https://example.edu/results/205','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-16 16:00'),
-              (306,207,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-23 16:00','已通过','','https://example.edu/results/207','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-23 16:00'),
-              (307,208,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-24 19:00','已通过','','https://example.edu/results/208','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-24 19:00'),
-              (308,210,(SELECT id FROM users WHERE student_no='25373171'),1,'演示成果','2026-09-25 16:00','已通过','','https://example.edu/results/210','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='24374189'),'2026-09-25 16:00');
+              (301,201,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-18 16:00','已通过','','https://example.edu/results/201','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-18 16:00'),
+              (302,202,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-18 19:00','已通过','','https://example.edu/results/202','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-18 19:00'),
+              (303,203,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-23 14:00','已通过','','https://example.edu/results/203','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-23 14:00'),
+              (304,204,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-11 16:00','已通过','','https://example.edu/results/204','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-11 16:00'),
+              (305,205,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-16 16:00','已通过','','https://example.edu/results/205','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-16 16:00'),
+              (306,207,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-23 16:00','已通过','','https://example.edu/results/207','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-23 16:00'),
+              (307,208,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-24 19:00','已通过','','https://example.edu/results/208','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-24 19:00'),
+              (308,210,(SELECT id FROM users WHERE student_no='24371504'),1,'演示成果','2026-09-25 16:00','已通过','','https://example.edu/results/210','已通过','两级审核通过。',(SELECT id FROM users WHERE student_no='22374245'),'2026-09-25 16:00');
 
             INSERT INTO submission_reviews(id,submission_id,stage,reviewer_id,decision,comment,reviewed_at)
-            SELECT 1000+s.id*2,s.id,'部长初审',(SELECT id FROM users WHERE student_no='24373437'),'通过','演示数据：部长初审通过。',s.submitted_at
+            SELECT 1000+s.id*2,s.id,'部长初审',(SELECT id FROM users WHERE student_no='23373297'),'通过','演示数据：部长初审通过。',s.submitted_at
             FROM submissions s WHERE s.id BETWEEN 301 AND 308;
             INSERT INTO submission_reviews(id,submission_id,stage,reviewer_id,decision,comment,reviewed_at)
-            SELECT 1001+s.id*2,s.id,'主席部长复审',(SELECT id FROM users WHERE student_no='24374189'),'通过','演示数据：主席部长复审通过。',s.submitted_at
+            SELECT 1001+s.id*2,s.id,'主席部长复审',(SELECT id FROM users WHERE student_no='22374245'),'通过','演示数据：主席部长复审通过。',s.submitted_at
             FROM submissions s WHERE s.id BETWEEN 301 AND 308;
 
             INSERT INTO task_participants (task_id,user_id,division,is_primary,assigned_by)
-            SELECT t.id,(SELECT id FROM users WHERE student_no='25373171'),'负责执行和进度维护',1,(SELECT id FROM users WHERE student_no='24374189') FROM tasks t;
+            SELECT t.id,(SELECT id FROM users WHERE student_no='24371504'),'负责执行和进度维护',1,(SELECT id FROM users WHERE student_no='22374245') FROM tasks t;
 
             INSERT INTO work_hours (id,task_id,user_id,hours,work_date,description,review_status,review_comment,reviewed_by,credited_hours,editor_credited_hours)
             VALUES
-              (401,204,(SELECT id FROM users WHERE student_no='25373171'),2.0,'2026-09-11','完成月度归档整理。','已通过','可计入月度汇总。',(SELECT id FROM users WHERE student_no='24374189'),2.0,0),
-              (402,201,(SELECT id FROM users WHERE student_no='25373171'),2.5,'2026-09-18','完成新闻稿首版统稿。','已通过','审核通过。',(SELECT id FROM users WHERE student_no='24374189'),2.5,0),
-              (403,202,(SELECT id FROM users WHERE student_no='25373171'),3.0,'2026-09-18','完成摄影直播图初版。','待审核','',NULL,3.0,0),
-              (404,205,(SELECT id FROM users WHERE student_no='25373171'),1.0,'2026-09-16','完成头图最终补字和导出。','已通过','审核通过。',(SELECT id FROM users WHERE student_no='24374189'),1.0,0),
-              (405,203,(SELECT id FROM users WHERE student_no='25373171'),2.0,'2026-09-23','完成迎新主题海报版式设计。','待审核','',NULL,2.0,0),
-              (406,207,(SELECT id FROM users WHERE student_no='25373171'),2.0,'2026-09-23','完成新生手册封面尺寸适配。','待审核','',NULL,2.0,0),
-              (407,208,(SELECT id FROM users WHERE student_no='25373171'),2.5,'2026-09-24','完成讲座现场补拍和首轮选图。','待审核','',NULL,2.5,0),
-              (408,210,(SELECT id FROM users WHERE student_no='25373171'),1.5,'2026-09-25','按主席意见修改宣传图文封面。','待审核','',NULL,1.5,0);
+              (401,204,(SELECT id FROM users WHERE student_no='24371504'),2.0,'2026-09-11','完成月度归档整理。','已通过','可计入月度汇总。',(SELECT id FROM users WHERE student_no='22374245'),2.0,0),
+              (402,201,(SELECT id FROM users WHERE student_no='24371504'),2.5,'2026-09-18','完成新闻稿首版统稿。','已通过','审核通过。',(SELECT id FROM users WHERE student_no='22374245'),2.5,0),
+              (403,202,(SELECT id FROM users WHERE student_no='24371504'),3.0,'2026-09-18','完成摄影直播图初版。','待审核','',NULL,3.0,0),
+              (404,205,(SELECT id FROM users WHERE student_no='24371504'),1.0,'2026-09-16','完成头图最终补字和导出。','已通过','审核通过。',(SELECT id FROM users WHERE student_no='22374245'),1.0,0),
+              (405,203,(SELECT id FROM users WHERE student_no='24371504'),2.0,'2026-09-23','完成迎新主题海报版式设计。','待审核','',NULL,2.0,0),
+              (406,207,(SELECT id FROM users WHERE student_no='24371504'),2.0,'2026-09-23','完成新生手册封面尺寸适配。','待审核','',NULL,2.0,0),
+              (407,208,(SELECT id FROM users WHERE student_no='24371504'),2.5,'2026-09-24','完成讲座现场补拍和首轮选图。','待审核','',NULL,2.5,0),
+              (408,210,(SELECT id FROM users WHERE student_no='24371504'),1.5,'2026-09-25','按主席意见修改宣传图文封面。','待审核','',NULL,1.5,0);
 
             """);
     }
@@ -1893,6 +2209,9 @@ public class MediaCenterService {
 
     private void ensureDefaultMenuPermissions() {
         applySqlScript("""
+            DELETE FROM user_menu_permissions
+            WHERE user_id IN (SELECT id FROM users WHERE status<>'ACTIVE');
+
             WITH defaults(role, permission_code) AS (VALUES
                 ('COUNSELOR','ORGANIZATION'),('COUNSELOR','ACTIVITIES'),('COUNSELOR','CALENDAR'),
                 ('COUNSELOR','PUBLISH_TASK'),('COUNSELOR','TASKS'),('COUNSELOR','WORKHOURS'),
@@ -1903,7 +2222,8 @@ public class MediaCenterService {
                 ('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'))
             INSERT OR IGNORE INTO user_menu_permissions(user_id,permission_code)
             SELECT u.id,d.permission_code FROM users u JOIN defaults d ON d.role=u.role
-            WHERE NOT EXISTS (SELECT 1 FROM user_menu_permissions p WHERE p.user_id=u.id);
+            WHERE u.status='ACTIVE'
+              AND NOT EXISTS (SELECT 1 FROM user_menu_permissions p WHERE p.user_id=u.id);
             """);
     }
 
@@ -1939,7 +2259,7 @@ public class MediaCenterService {
     private void ensureMinisterDraftPermission() {
         applySqlScript("""
             INSERT OR IGNORE INTO user_menu_permissions(user_id, permission_code)
-            SELECT id, 'PUBLISH_TASK' FROM users WHERE role='MINISTER';
+            SELECT id, 'PUBLISH_TASK' FROM users WHERE role='MINISTER' AND status='ACTIVE';
             INSERT OR IGNORE INTO role_menu_permissions(role, permission_code)
             VALUES('MINISTER', 'PUBLISH_TASK');
             """);
@@ -1962,7 +2282,7 @@ public class MediaCenterService {
 
     private List<IdentityAccount> loadIdentityAccountsFromDb() {
         String sql = """
-            SELECT u.id,u.name,u.student_no,u.login_name,u.password_hash,u.phone,u.role,u.post_name,
+            SELECT u.id,u.name,u.student_no,u.volunteer_no,u.login_name,u.password_hash,u.phone,u.role,u.post_name,
                    u.identity_tag,u.organization,
                    COALESCE((SELECT group_concat(group_name,'|') FROM
                        (SELECT group_name FROM managed_groups WHERE user_id=u.id ORDER BY sort_order)),''),
@@ -1974,8 +2294,8 @@ public class MediaCenterService {
             """;
         return runQuery(sql).stream().map(line -> line.split("\t", -1)).map(columns -> new IdentityAccount(
             Long.parseLong(columns[0]), columns[1], columns[2], columns[3], columns[4], columns[5], columns[6],
-            columns[7], columns[8], columns[9], splitPipeValues(columns[10]), splitPipeLongs(columns[11]),
-            splitPipeValues(columns[12])
+            columns[7], columns[8], columns[9], columns[10], splitPipeValues(columns[11]), splitPipeLongs(columns[12]),
+            splitPipeValues(columns[13])
         )).toList();
     }
 
@@ -1999,16 +2319,21 @@ public class MediaCenterService {
         return runQuery("SELECT id,name,organization FROM work_groups ORDER BY id;").stream()
             .map(line -> line.split("\t", -1)).map(columns -> {
                 long id = Long.parseLong(columns[0]);
-                List<String> managers = summaries.stream()
+                List<String> organizationManagers = summaries.stream()
                     .filter(user -> "MINISTER".equals(user.role()) && columns[2].equals(user.organization()))
-                    .sorted((left, right) -> Boolean.compare(!"主席".equals(left.identityTag()), !"主席".equals(right.identityTag())))
+                    .sorted((left, right) -> Boolean.compare(
+                        !left.identityTag().contains("主席"), !right.identityTag().contains("主席")
+                    ))
                     .map(UserSummary::name).toList();
-                String leader = summaries.stream()
+                List<String> leaders = summaries.stream()
                     .filter(user -> "LEADER".equals(user.role()) && user.managedGroups().contains(columns[1]))
-                    .map(UserSummary::name).findFirst().orElse("待补充");
+                    .map(UserSummary::name).sorted().toList();
+                String leader = leaders.isEmpty() ? "待补充" : leaders.getFirst();
+                Set<String> managers = new LinkedHashSet<>(organizationManagers);
+                leaders.stream().skip(1).forEach(managers::add);
                 int memberCount = (int) summaries.stream()
                     .filter(user -> "CORE_MEMBER".equals(user.role()) && user.groupIds().contains(id)).count();
-                return new WorkGroup(id, columns[1], columns[2], managers, leader, memberCount);
+                return new WorkGroup(id, columns[1], columns[2], List.copyOf(managers), leader, memberCount);
             }).toList();
     }
 
@@ -2221,6 +2546,10 @@ public class MediaCenterService {
     }
 
     private void applySqlScript(String sql) {
+        applySqlScriptWithOutput(sql);
+    }
+
+    private String applySqlScriptWithOutput(String sql) {
         ProcessBuilder builder = new ProcessBuilder("sqlite3", SQLITE_DB_PATH.toString());
         builder.redirectErrorStream(true);
         try {
@@ -2233,6 +2562,7 @@ public class MediaCenterService {
             if (exitCode != 0) {
                 throw new IllegalStateException("执行 SQLite 脚本失败: " + result);
             }
+            return result;
         } catch (IOException exception) {
             throw new IllegalStateException("执行 SQLite 脚本失败", exception);
         } catch (InterruptedException exception) {
@@ -2378,7 +2708,7 @@ public class MediaCenterService {
     }
 
     private record IdentityAccount(
-        long id, String name, String studentNo, String loginName, String passwordHash, String phone,
+        long id, String name, String studentNo, String volunteerNo, String loginName, String passwordHash, String phone,
         String role, String postName, String identityTag, String organization,
         List<String> managedGroups, List<Long> groupIds, List<String> menuPermissions
     ) {
@@ -2387,7 +2717,7 @@ public class MediaCenterService {
         }
 
         private UserSummary toUserSummary() {
-            return new UserSummary(id, loginName, name, studentNo, phone, role, postName, identityTag,
+            return new UserSummary(id, loginName, name, studentNo, volunteerNo, phone, role, postName, identityTag,
                 organization, managedGroups, groupIds, menuPermissions);
         }
     }

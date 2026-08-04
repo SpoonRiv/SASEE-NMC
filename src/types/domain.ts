@@ -44,6 +44,7 @@ export interface User {
   loginName: string
   name: string
   studentNo: string
+  volunteerNo?: string
   phone: string
   role: UserRole
   postName: string
@@ -187,13 +188,23 @@ export interface SubmitResultInput {
 export interface WorkHourRecord {
   id: number
   taskId: number
+  userId?: number
   userName: string
+  userStudentNo?: string
+  userVolunteerNo?: string
+  userOrganization?: string
+  userPostName?: string
   hours: number
   workDate: string
   reviewStatus: WorkHourStatus
   reviewComment?: string
   description?: string
+  editedById?: number
   editedBy?: string
+  editorStudentNo?: string
+  editorVolunteerNo?: string
+  editorOrganization?: string
+  editorPostName?: string
   editReason?: string
   creditedHours?: number
   editorCreditedHours?: number
@@ -255,6 +266,16 @@ export interface RoleMatrixRow {
 export interface RolePermission {
   role: UserRole
   menuPermissions: MenuPermissionCode[]
+}
+
+export interface PersonnelImportResult {
+  importedCount: number
+  insertedCount: number
+  updatedCount: number
+  deactivatedCount: number
+  roleCounts: Record<string, number>
+  groupNames: string[]
+  warnings: string[]
 }
 
 export interface OrganizationSummary {

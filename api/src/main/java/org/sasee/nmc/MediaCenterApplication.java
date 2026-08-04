@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -21,6 +22,9 @@ import java.util.regex.Pattern;
 public class MediaCenterApplication {
 
     private static final int MAX_REQUEST_BYTES = 64 * 1024;
+    private static final int MAX_PERSONNEL_IMPORT_BYTES = 2 * 1024 * 1024;
+    private static final String XLSX_CONTENT_TYPE =
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static final Pattern TASK_STATUS_PATH = Pattern.compile("^/api/tasks/(\\d+)/status$");
     private static final Pattern TASK_ASSIGNMENT_PATH = Pattern.compile("^/api/tasks/(\\d+)/assignment$");
     private static final Pattern TASK_SUBMISSION_PATH = Pattern.compile("^/api/tasks/(\\d+)/submissions$");
@@ -87,6 +91,18 @@ public class MediaCenterApplication {
             }
             if (matches(method, path, "GET", "/api/organizations/tree")) {
                 sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getOrganizationPayload()));
+                return;
+            }
+            if (matches(method, path, "POST", "/api/organizations/personnel/import")) {
+                requireXlsxContentType(exchange);
+                long operatorId = queryLong(exchange, "operatorId");
+                byte[] workbook = readBodyBytes(
+                    exchange.getRequestBody(), MAX_PERSONNEL_IMPORT_BYTES,
+                    "人员名册文件不能超过 2 MiB。"
+                );
+                sendJson(exchange, 200, ApiResponse.ok(
+                    mediaCenterService.importPersonnelWorkbook(operatorId, workbook)
+                ));
                 return;
             }
             if (matches(method, path, "GET", "/api/activities")) {
@@ -324,6 +340,8 @@ public class MediaCenterApplication {
             sendJson(exchange, 404, ApiResponse.fail(Map.of("message", "未找到接口: " + path)));
         } catch (PayloadTooLargeException exception) {
             sendJson(exchange, 413, ApiResponse.fail(Map.of("message", exception.getMessage())));
+        } catch (UnsupportedMediaTypeException exception) {
+            sendJson(exchange, 415, ApiResponse.fail(Map.of("message", exception.getMessage())));
         } catch (SecurityException exception) {
             sendJson(exchange, 403, ApiResponse.fail(Map.of("message", exception.getMessage())));
         } catch (IllegalArgumentException exception) {
@@ -349,11 +367,55 @@ public class MediaCenterApplication {
     }
 
     private String readBody(InputStream inputStream) throws IOException {
-        byte[] bytes = inputStream.readNBytes(MAX_REQUEST_BYTES + 1);
-        if (bytes.length > MAX_REQUEST_BYTES) {
-            throw new PayloadTooLargeException("请求内容不能超过 64 KiB。");
-        }
+        byte[] bytes = readBodyBytes(inputStream, MAX_REQUEST_BYTES, "请求内容不能超过 64 KiB。");
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private byte[] readBodyBytes(InputStream inputStream, int limit, String limitMessage) throws IOException {
+        byte[] bytes = inputStream.readNBytes(limit + 1);
+        if (bytes.length > limit) {
+            throw new PayloadTooLargeException(limitMessage);
+        }
+        return bytes;
+    }
+
+    private void requireXlsxContentType(HttpExchange exchange) {
+        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+        String mediaType = contentType == null ? "" : contentType.split(";", 2)[0].trim();
+        if (!XLSX_CONTENT_TYPE.equalsIgnoreCase(mediaType)) {
+            throw new UnsupportedMediaTypeException("人员名册必须使用 .xlsx 文件格式。");
+        }
+    }
+
+    private long queryLong(HttpExchange exchange, String key) {
+        String rawQuery = exchange.getRequestURI().getRawQuery();
+        if (rawQuery == null || rawQuery.isBlank()) {
+            throw new IllegalArgumentException("查询参数 " + key + " 不能为空。");
+        }
+        String rawValue = null;
+        for (String pair : rawQuery.split("&")) {
+            String[] parts = pair.split("=", 2);
+            String candidateKey = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
+            if (!key.equals(candidateKey)) {
+                continue;
+            }
+            if (rawValue != null) {
+                throw new IllegalArgumentException("查询参数 " + key + " 不能重复。");
+            }
+            rawValue = URLDecoder.decode(parts.length == 2 ? parts[1] : "", StandardCharsets.UTF_8);
+        }
+        if (rawValue == null || rawValue.isBlank()) {
+            throw new IllegalArgumentException("查询参数 " + key + " 不能为空。");
+        }
+        try {
+            long value = Long.parseLong(rawValue);
+            if (value < 1) {
+                throw new NumberFormatException();
+            }
+            return value;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("查询参数 " + key + " 必须是正整数。");
+        }
     }
 
     private void sendJson(HttpExchange exchange, int statusCode, Object payload) throws IOException {
@@ -608,6 +670,12 @@ public class MediaCenterApplication {
 
     private static final class PayloadTooLargeException extends IllegalArgumentException {
         private PayloadTooLargeException(String message) {
+            super(message);
+        }
+    }
+
+    private static final class UnsupportedMediaTypeException extends IllegalArgumentException {
+        private UnsupportedMediaTypeException(String message) {
             super(message);
         }
     }

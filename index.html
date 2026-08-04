@@ -3,6 +3,26 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (() => {
+        try {
+          const savedTheme = window.localStorage.getItem('theme')
+          const theme = savedTheme === 'light' || savedTheme === 'dark'
+            ? savedTheme
+            : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+          document.documentElement.classList.add(theme)
+          document.documentElement.setAttribute('data-theme', theme)
+        } catch {
+          document.documentElement.classList.add('light')
+        }
+      })()
+    </script>
+    <style>
+      html.light,
+      html.light body { background: #f4f6f9; }
+      html.dark,
+      html.dark body { background: #0b1120; }
+    </style>
     <title>自动化科学与电气工程学院学生工作新闻媒体中心</title>
   </head>
   <body>

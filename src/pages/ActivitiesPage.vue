@@ -119,30 +119,12 @@ async function saveActivity() {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      eyebrow="宣传统筹"
-      title="活动管理"
-      subtitle="按活动查看宣传计划、负责人、栏目与发布日期。"
-    >
-      <template #actions>
-        <div class="flex items-center gap-2">
-          <span class="app-tag rounded-md px-2.5 py-1.5 text-xs">共 {{ store.visibleActivities.length }} 个活动</span>
-          <button
-            v-if="canManageActivities"
-            type="button"
-            class="btn-primary inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm"
-            @click="openEditor()"
-          >
-            <Plus class="h-4 w-4" />新建活动
-          </button>
-        </div>
-      </template>
-    </PageHeader>
+  <div class="space-y-3">
+    <PageHeader title="活动管理" />
 
     <section class="app-panel overflow-hidden">
       <div class="border-b border-[color:var(--border-soft)] p-3">
-        <div class="grid gap-2 md:grid-cols-[minmax(260px,1fr)_180px_auto]">
+        <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_180px_auto_auto]">
           <label class="relative">
             <span class="sr-only">搜索活动</span>
             <Search class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
@@ -178,6 +160,17 @@ async function saveActivity() {
             <RotateCcw class="h-4 w-4" />
             重置
           </button>
+          <div class="flex min-w-0 items-center justify-between gap-2 xl:justify-end">
+            <span class="app-tag shrink-0 rounded-md px-2.5 py-1.5 text-xs">共 {{ store.visibleActivities.length }} 个活动</span>
+            <button
+              v-if="canManageActivities"
+              type="button"
+              class="btn-primary inline-flex h-9 shrink-0 items-center gap-2 rounded-md px-3 text-sm"
+              @click="openEditor()"
+            >
+              <Plus class="h-4 w-4" />新建活动
+            </button>
+          </div>
         </div>
       </div>
 
@@ -206,7 +199,7 @@ async function saveActivity() {
               </th>
               <th
                 v-if="canManageActivities"
-                class="w-[80px]"
+                class="w-[64px] text-center"
               >
                 操作
               </th>
@@ -235,13 +228,18 @@ async function saveActivity() {
                 {{ dateOnly(activity.actualPublishTime) || '—' }}
               </td>
               <td><StatusChip :label="displayStatus(activity.status)" /></td>
-              <td v-if="canManageActivities">
+              <td
+                v-if="canManageActivities"
+                class="text-center"
+              >
                 <button
                   type="button"
-                  class="btn-secondary inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs"
+                  class="btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-md"
+                  title="编辑活动"
+                  :aria-label="`编辑活动：${activity.title}`"
                   @click="openEditor(activity)"
                 >
-                  <Pencil class="h-3.5 w-3.5" />编辑
+                  <Pencil class="h-4 w-4" />
                 </button>
               </td>
             </tr>
@@ -285,10 +283,12 @@ async function saveActivity() {
           <button
             v-if="canManageActivities"
             type="button"
-            class="btn-secondary mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md text-xs"
+            class="btn-secondary mt-3 ml-auto flex h-9 w-9 items-center justify-center rounded-md"
+            title="编辑活动"
+            :aria-label="`编辑活动：${activity.title}`"
             @click="openEditor(activity)"
           >
-            <Pencil class="h-3.5 w-3.5" />编辑活动
+            <Pencil class="h-4 w-4" />
           </button>
         </article>
       </div>

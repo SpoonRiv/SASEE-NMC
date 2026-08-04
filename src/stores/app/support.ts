@@ -34,7 +34,7 @@ export const MENU_PERMISSION_OPTIONS: Array<{
   { code: 'ORGANIZATION', label: '组织权限', description: '查看成员信息与身份菜单权限' },
   { code: 'ACTIVITIES', label: '活动管理', description: '查看活动台账与宣传拆分' },
   { code: 'CALENDAR', label: '宣传日历', description: '预览全员共享的宣传排期' },
-  { code: 'PUBLISH_TASK', label: '任务发布流程', description: '主席部长创建草稿，辅导员正式发布' },
+  { code: 'PUBLISH_TASK', label: '发布任务', description: '主席部长创建草稿，辅导员正式发布' },
   { code: 'TASKS', label: '任务中心', description: '查看和推进任务执行流程' },
   { code: 'WORKHOURS', label: '工时管理', description: '查看、填报或审核任务工时' },
   { code: 'REPORTS', label: '统计报表', description: '查看任务与工作量统计' },
@@ -76,17 +76,17 @@ function normalizeTaskStatus(status: string): TaskStatus {
   return legacyStatusMap[status] ?? '进行中'
 }
 
-/** 将身份标签归一为最多 3 个字的展示文案。 */
-function normalizeIdentityTag(identityTag: string | undefined, role: User['role'], postName: string) {
+/** 将人员身份归一为系统统一展示文案，具体岗位仍由 postName 展示。 */
+function normalizeIdentityTag(identityTag: string | undefined, role: User['role']) {
+  if (role === 'MINISTER') {
+    return '主席部长'
+  }
   const normalized = identityTag?.trim()
   if (normalized) {
     return normalized.slice(0, 3)
   }
   if (role === 'COUNSELOR') {
     return '辅导员'
-  }
-  if (role === 'MINISTER') {
-    return postName.includes('主席') ? '主席' : '部长'
   }
   if (role === 'LEADER') {
     return '组长'
@@ -112,7 +112,7 @@ export function normalizeTask(task: Task): Task {
 export function normalizeUser(user: User): User {
   return {
     ...user,
-    identityTag: normalizeIdentityTag(user.identityTag, user.role, user.postName),
+    identityTag: normalizeIdentityTag(user.identityTag, user.role),
     phone: user.phone || '待补充',
     managedGroups: user.managedGroups ?? [],
     groupIds: user.groupIds ?? [],

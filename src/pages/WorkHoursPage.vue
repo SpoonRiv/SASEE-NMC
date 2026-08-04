@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
-import { Clock3, RotateCcw, Search, X } from '@lucide/vue'
+import { Clock3, Download, RotateCcw, Search, X } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
+import { downloadCsv, excelText, localDateKey } from '@/utils/csv'
 import type { WorkHourRecord, WorkHourStatus } from '@/types/domain'
 
 const store = useAppStore()
 const keyword = ref('')
 const statusFilter = ref<WorkHourStatus | ''>('')
+const startDate = ref('')
+const endDate = ref('')
 const reviewingRecordId = ref<number | null>(null)
 const reviewComment = ref('')
 const emergencyEdit = ref(false)
@@ -26,18 +29,87 @@ const reviewingAppealId = ref<number | null>(null)
 const appealReviewComment = ref('')
 const hourDrafts = reactive<Record<number, { workDate: string; hours: string; description: string }>>({})
 
+type WorkHourIdentity = {
+  key: string
+  systemUserId: number | ''
+  userName: string
+  studentNo: string
+  volunteerNo: string
+  organization: string
+  postName: string
+}
+
+function activeUser(userId: number | undefined, userName: string) {
+  return store.users.find((user) => userId ? user.id === userId : user.name === userName) ?? null
+}
+
+function ownerIdentity(record: WorkHourRecord): WorkHourIdentity {
+  const user = activeUser(record.userId, record.userName)
+  const systemUserId = record.userId ?? user?.id ?? ''
+  return {
+    key: systemUserId === '' ? `name:${record.userName}` : `id:${systemUserId}`,
+    systemUserId,
+    userName: record.userName,
+    studentNo: record.userStudentNo ?? user?.studentNo ?? '',
+    volunteerNo: record.userVolunteerNo ?? user?.volunteerNo ?? '',
+    organization: record.userOrganization ?? user?.organization ?? '',
+    postName: record.userPostName ?? user?.postName ?? '',
+  }
+}
+
+function editorIdentity(record: WorkHourRecord): WorkHourIdentity | null {
+  if (!record.editedBy) return null
+  const user = activeUser(record.editedById, record.editedBy)
+  const systemUserId = record.editedById ?? user?.id ?? ''
+  return {
+    key: systemUserId === '' ? `name:${record.editedBy}` : `id:${systemUserId}`,
+    systemUserId,
+    userName: record.editedBy,
+    studentNo: record.editorStudentNo ?? user?.studentNo ?? '',
+    volunteerNo: record.editorVolunteerNo ?? user?.volunteerNo ?? '',
+    organization: record.editorOrganization ?? user?.organization ?? '',
+    postName: record.editorPostName ?? user?.postName ?? '',
+  }
+}
+
+function isCurrentUserRecord(record: WorkHourRecord) {
+  const user = store.currentUser
+  return Boolean(user && (record.userId ? record.userId === user.id : record.userName === user.name))
+}
+
+function isCurrentUserEditor(record: WorkHourRecord) {
+  const user = store.currentUser
+  return Boolean(user && (record.editedById ? record.editedById === user.id : record.editedBy === user.name))
+}
+
+const dateRangeError = computed(() =>
+  startDate.value && endDate.value && startDate.value > endDate.value
+    ? '开始日期不能晚于结束日期。'
+    : '',
+)
+
 const filteredRecords = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase()
   return store.visibleWorkHours.filter((record) => {
     const task = store.taskItems.find((item) => item.id === record.taskId)
+    const owner = ownerIdentity(record)
+    const editor = editorIdentity(record)
     const matchesKeyword = !query || [
-      record.userName,
+      owner.userName,
+      owner.volunteerNo,
+      owner.studentNo,
+      owner.systemUserId === '' ? '' : String(owner.systemUserId),
+      owner.postName,
       record.description ?? '',
       record.reviewComment ?? '',
-      record.editedBy ?? '',
+      editor?.userName ?? '',
+      editor?.volunteerNo ?? '',
+      editor?.studentNo ?? '',
       task?.taskName ?? '',
     ].some((value) => value.toLocaleLowerCase().includes(query))
-    return matchesKeyword && (!statusFilter.value || record.reviewStatus === statusFilter.value)
+    const matchesDate = (!startDate.value || record.workDate >= startDate.value) &&
+      (!endDate.value || record.workDate <= endDate.value)
+    return matchesKeyword && matchesDate && (!statusFilter.value || record.reviewStatus === statusFilter.value)
   })
 })
 
@@ -48,21 +120,27 @@ const pendingHourTasks = computed(() => {
     task.needWorkHour &&
     task.publicationStatus !== '草稿' &&
     task.status === '待填报工时' &&
-    store.taskParticipants(task).some((participant) => participant.userId === user.id || participant.userName === user.name),
+    store.taskParticipants(task).some((participant) => participant.userId === user.id),
   )
 })
 const reviewingRecord = computed(() =>
   store.workHourItems.find((item) => item.id === reviewingRecordId.value) ?? null,
 )
+const canIncludeEditorContribution = computed(() =>
+  store.currentUser?.role === 'COUNSELOR' || store.currentUser?.role === 'MINISTER',
+)
 const totalEffectiveHours = computed(() =>
-  store.visibleWorkHours
+  filteredRecords.value
     .filter((item) => item.reviewStatus === '已通过')
-    .reduce((total, item) => total + (item.creditedHours ?? item.hours) + (item.editorCreditedHours ?? 0), 0),
+    .reduce((total, item) => total + (item.creditedHours ?? item.hours) +
+      (canIncludeEditorContribution.value ? item.editorCreditedHours ?? 0 : 0), 0),
 )
 const pendingReviewCount = computed(() =>
-  store.visibleWorkHours.filter((item) => item.reviewStatus === '待审核').length,
+  filteredRecords.value.filter((item) => item.reviewStatus === '待审核').length,
 )
-const hasActiveFilters = computed(() => Boolean(keyword.value.trim() || statusFilter.value))
+const hasActiveFilters = computed(() => Boolean(
+  keyword.value.trim() || statusFilter.value || startDate.value || endDate.value,
+))
 const canEmergencyEdit = computed(() => store.currentUser?.role === 'MINISTER')
 const appealRecord = computed(() =>
   store.workHourItems.find((item) => item.id === appealRecordId.value) ?? null,
@@ -73,10 +151,19 @@ const reviewingAppeal = computed(() =>
 const canReviewAppeals = computed(() =>
   store.currentUser?.role === 'COUNSELOR' || store.currentUser?.role === 'MINISTER',
 )
+const dataScopeLabel = computed(() => {
+  switch (store.currentUser?.role) {
+    case 'COUNSELOR': return '全部组织的工时记录'
+    case 'MINISTER': return '全部可见工时记录（主席部长权限）'
+    case 'LEADER': return '负责工作组及参与任务的工时记录'
+    case 'CORE_MEMBER': return '本人填报的工时记录'
+    default: return '当前权限范围'
+  }
+})
 
 function canReviewRecord(record: WorkHourRecord) {
   return store.roleCapabilities.canReviewWorkHours && record.reviewStatus === '待审核' &&
-    record.userName !== store.currentUser?.name && record.editedBy !== store.currentUser?.name
+    !isCurrentUserRecord(record) && !isCurrentUserEditor(record)
 }
 
 function canReviewAppeal(appealId: number) {
@@ -85,7 +172,10 @@ function canReviewAppeal(appealId: number) {
     ? store.workHourItems.find((item) => item.id === appeal.workHourId)
     : null
   return Boolean(canReviewAppeals.value && appeal && appeal.status === '待处理' &&
-    appeal.applicantName !== store.currentUser?.name && sourceRecord?.editedBy !== store.currentUser?.name)
+    (appeal.applicantId
+      ? appeal.applicantId !== store.currentUser?.id
+      : appeal.applicantName !== store.currentUser?.name) &&
+    (!sourceRecord || !isCurrentUserEditor(sourceRecord)))
 }
 
 function taskName(record: WorkHourRecord) {
@@ -94,7 +184,7 @@ function taskName(record: WorkHourRecord) {
 
 function draftFor(taskId: number) {
   hourDrafts[taskId] ??= {
-    workDate: new Date().toISOString().slice(0, 10),
+    workDate: localDateKey(),
     hours: '',
     description: '',
   }
@@ -104,6 +194,157 @@ function draftFor(taskId: number) {
 function resetFilters() {
   keyword.value = ''
   statusFilter.value = ''
+  startDate.value = ''
+  endDate.value = ''
+}
+
+type WorkHourSummary = {
+  volunteerNo: string
+  systemUserId: number | ''
+  userName: string
+  studentNo: string
+  organization: string
+  postName: string
+  submittedHours: number
+  effectiveHours: number
+  pendingHours: number
+  rejectedHours: number
+  recordCount: number
+  taskIds: Set<number>
+}
+
+function summaryForIdentity(summaries: Map<string, WorkHourSummary>, identity: WorkHourIdentity) {
+  const existing = summaries.get(identity.key)
+  if (existing) return existing
+  const summary: WorkHourSummary = {
+    volunteerNo: identity.volunteerNo,
+    systemUserId: identity.systemUserId,
+    userName: identity.userName,
+    studentNo: identity.studentNo,
+    organization: identity.organization,
+    postName: identity.postName,
+    submittedHours: 0,
+    effectiveHours: 0,
+    pendingHours: 0,
+    rejectedHours: 0,
+    recordCount: 0,
+    taskIds: new Set<number>(),
+  }
+  summaries.set(identity.key, summary)
+  return summary
+}
+
+const workHourSummaries = computed(() => {
+  const summaries = new Map<string, WorkHourSummary>()
+  filteredRecords.value.forEach((record) => {
+    const owner = summaryForIdentity(summaries, ownerIdentity(record))
+    owner.submittedHours += record.hours
+    owner.recordCount += 1
+    owner.taskIds.add(record.taskId)
+    if (record.reviewStatus === '已通过') {
+      owner.effectiveHours += record.creditedHours ?? record.hours
+      if (canIncludeEditorContribution.value && record.editedBy && (record.editorCreditedHours ?? 0) > 0) {
+        const editor = editorIdentity(record)
+        if (editor) {
+          const editorSummary = summaryForIdentity(summaries, editor)
+          editorSummary.effectiveHours += record.editorCreditedHours ?? 0
+          editorSummary.taskIds.add(record.taskId)
+        }
+      }
+    } else if (record.reviewStatus === '待审核') {
+      owner.pendingHours += record.hours
+    } else {
+      owner.rejectedHours += record.hours
+    }
+  })
+  return [...summaries.values()].sort((left, right) =>
+    left.studentNo.localeCompare(right.studentNo, 'zh-CN') || left.userName.localeCompare(right.userName, 'zh-CN'),
+  )
+})
+
+const actualRecordDateRange = computed(() => {
+  const dates = filteredRecords.value.map((record) => record.workDate).sort()
+  return {
+    start: dates[0] || '',
+    end: dates[dates.length - 1] || '',
+  }
+})
+
+function roundedHours(value: number) {
+  return Number(value.toFixed(2))
+}
+
+function exportWorkHoursCsv() {
+  if (dateRangeError.value || !filteredRecords.value.length) return
+  const actualRange = actualRecordDateRange.value
+  const filterStart = startDate.value || '不限'
+  const filterEnd = endDate.value || '不限'
+  const keywordFilter = keyword.value.trim() || '无'
+  const reviewStatusFilter = statusFilter.value || '全部审核状态'
+  const rows: Array<Array<string | number | boolean>> = [
+    ['SASEE-NMC 工时汇总与明细'],
+    ['导出时间', new Date().toLocaleString('zh-CN')],
+    ['数据范围', dataScopeLabel.value],
+    ['筛选开始日期', filterStart],
+    ['筛选结束日期', filterEnd],
+    ['实际首条日期', actualRange.start],
+    ['实际末条日期', actualRange.end],
+    ['关键词筛选', keywordFilter],
+    ['审核状态筛选', reviewStatusFilter],
+    ['导出记录数', filteredRecords.value.length],
+    [],
+    ['志愿者编号', '系统人员 ID', '姓名', '学号/工号', '所属组织', '岗位', '筛选开始日期', '筛选结束日期', '累计填报工时(h)', '累计有效工时(h)', '待审核工时(h)', '已驳回工时(h)', '本人填报记录数', '参与任务数'],
+    ...workHourSummaries.value.map((summary) => [
+      excelText(summary.volunteerNo),
+      excelText(summary.systemUserId),
+      summary.userName,
+      excelText(summary.studentNo),
+      summary.organization,
+      summary.postName,
+      filterStart,
+      filterEnd,
+      roundedHours(summary.submittedHours),
+      roundedHours(summary.effectiveHours),
+      roundedHours(summary.pendingHours),
+      roundedHours(summary.rejectedHours),
+      summary.recordCount,
+      summary.taskIds.size,
+    ]),
+    [],
+    ['工时记录编号', '志愿者编号', '系统人员 ID', '姓名', '学号/工号', '筛选开始日期', '筛选结束日期', '工时日期', '任务名称', '工作组', '本次填报工时(h)', '本次有效工时(h)', '代改人', '代改人志愿者编号', '代改人系统人员 ID', '代改人学号/工号', '代改人所属组织', '代改人岗位', '代改人有效工时(h)', '紧急代改原因', '审核状态', '工作说明', '审核意见'],
+    ...filteredRecords.value.map((record) => {
+      const owner = ownerIdentity(record)
+      const editor = editorIdentity(record)
+      const task = store.taskItems.find((item) => item.id === record.taskId)
+      return [
+        record.id,
+        excelText(owner.volunteerNo),
+        excelText(owner.systemUserId),
+        owner.userName,
+        excelText(owner.studentNo),
+        filterStart,
+        filterEnd,
+        record.workDate,
+        task?.taskName ?? `任务 #${record.taskId}`,
+        task?.groupName ?? '',
+        roundedHours(record.hours),
+        record.reviewStatus === '已通过' ? roundedHours(record.creditedHours ?? record.hours) : 0,
+        editor?.userName ?? '',
+        excelText(editor?.volunteerNo),
+        excelText(editor?.systemUserId),
+        excelText(editor?.studentNo),
+        editor?.organization ?? '',
+        editor?.postName ?? '',
+        record.reviewStatus === '已通过' ? roundedHours(record.editorCreditedHours ?? 0) : 0,
+        record.editReason ?? '',
+        record.reviewStatus,
+        record.description ?? '',
+        record.reviewComment ?? '',
+      ]
+    }),
+  ]
+  const rangeText = `${filterStart}_${filterEnd}`
+  downloadCsv(`SASEE-NMC_工时_${rangeText}.csv`, rows)
 }
 
 function pendingAppealFor(recordId: number) {
@@ -111,7 +352,7 @@ function pendingAppealFor(recordId: number) {
 }
 
 function openAppeal(record: WorkHourRecord) {
-  if (record.userName !== store.currentUser?.name || record.reviewStatus === '待审核' || pendingAppealFor(record.id)) return
+  if (!isCurrentUserRecord(record) || record.reviewStatus === '待审核' || pendingAppealFor(record.id)) return
   appealRecordId.value = record.id
   appealRequestedHours.value = String(record.hours)
   appealReason.value = ''
@@ -136,7 +377,7 @@ async function submitAppeal() {
   busy.value = true
   try {
     await store.submitWorkHourAppeal(record.id, Number(appealRequestedHours.value), appealReason.value)
-    feedback.value = '工时申诉已提交，等待辅导员或主席 / 部长审批。'
+    feedback.value = '工时申诉已提交，等待辅导员或主席部长审批。'
     closeAppeal()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '申诉提交失败。'
@@ -244,7 +485,7 @@ async function submitHours(taskId: number) {
   errorMessage.value = ''
   try {
     await store.submitWorkHour(taskId, draft.workDate, hours, draft.description)
-    hourDrafts[taskId] = { workDate: new Date().toISOString().slice(0, 10), hours: '', description: '' }
+    hourDrafts[taskId] = { workDate: localDateKey(), hours: '', description: '' }
     feedback.value = '工时已提交，等待审核。可继续按其他日期填报。'
     refillRecordId.value = null
   } catch (error) {
@@ -256,19 +497,8 @@ async function submitHours(taskId: number) {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      eyebrow="工作量管理"
-      title="工时管理"
-      subtitle="参与人可按日期分次填报；审核通过后才计入有效工时。"
-    >
-      <template #actions>
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <span class="app-tag rounded-md px-2.5 py-1.5">有效 {{ totalEffectiveHours.toFixed(1) }} h</span>
-          <span class="app-tag rounded-md px-2.5 py-1.5">待审 {{ pendingReviewCount }}</span>
-        </div>
-      </template>
-    </PageHeader>
+  <div class="space-y-3">
+    <PageHeader title="工时管理" />
 
     <p
       v-if="feedback"
@@ -286,36 +516,79 @@ async function submitHours(taskId: number) {
     </p>
 
     <section class="app-panel overflow-hidden">
-      <div class="grid gap-2 border-b border-[color:var(--border-soft)] p-3 md:grid-cols-[minmax(240px,1fr)_180px_auto]">
-        <label class="relative"><span class="sr-only">搜索工时记录</span><Search class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" /><input
-          v-model="keyword"
-          type="search"
-          class="app-input h-9 w-full pr-3 pl-9 text-sm"
-          placeholder="搜索任务、成员、说明或代改人"
-        ></label>
-        <select
-          v-model="statusFilter"
-          class="app-input h-9 px-3 text-sm"
-          aria-label="筛选审核状态"
-        >
-          <option value="">
-            全部审核状态
-          </option><option value="待审核">
-            待审核
-          </option><option value="已通过">
-            已通过
-          </option><option value="已驳回">
-            已驳回
-          </option>
-        </select>
-        <button
-          type="button"
-          class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
-          :disabled="!hasActiveFilters"
-          @click="resetFilters"
-        >
-          <RotateCcw class="h-4 w-4" />重置
-        </button>
+      <div class="border-b border-[color:var(--border-soft)]">
+        <div class="grid gap-2 p-3 md:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_150px_158px_158px_auto]">
+          <label class="relative min-w-0"><span class="sr-only">搜索工时记录</span><Search class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" /><input
+            v-model="keyword"
+            type="search"
+            class="app-input h-9 w-full pr-3 pl-9 text-sm"
+            placeholder="搜索任务、成员、学号或编号"
+          ></label>
+          <select
+            v-model="statusFilter"
+            class="app-input h-9 min-w-0 w-full px-3 text-sm"
+            aria-label="筛选审核状态"
+          >
+            <option value="">
+              全部审核状态
+            </option><option value="待审核">
+              待审核
+            </option><option value="已通过">
+              已通过
+            </option><option value="已驳回">
+              已驳回
+            </option>
+          </select>
+          <label class="relative min-w-0">
+            <span class="app-text-soft pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[10px]">开始</span>
+            <input
+              v-model="startDate"
+              type="date"
+              class="app-input h-9 min-w-0 w-full pr-2 pl-10 text-xs"
+              aria-label="统计开始日期"
+              :max="endDate || undefined"
+            >
+          </label>
+          <label class="relative min-w-0">
+            <span class="app-text-soft pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[10px]">结束</span>
+            <input
+              v-model="endDate"
+              type="date"
+              class="app-input h-9 min-w-0 w-full pr-2 pl-10 text-xs"
+              aria-label="统计结束日期"
+              :min="startDate || undefined"
+            >
+          </label>
+          <button
+            type="button"
+            class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm md:col-span-2 xl:col-span-1"
+            :disabled="!hasActiveFilters"
+            @click="resetFilters"
+          >
+            <RotateCcw class="h-4 w-4" />重置
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--border-soft)] px-3 py-2.5">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="app-tag rounded-md px-2.5 py-1.5">记录 {{ filteredRecords.length }}</span>
+            <span class="app-tag rounded-md px-2.5 py-1.5">有效 {{ totalEffectiveHours.toFixed(1) }} h</span>
+            <span class="app-tag rounded-md px-2.5 py-1.5">待审 {{ pendingReviewCount }}</span>
+            <span
+              v-if="dateRangeError"
+              class="text-red-600 dark:text-red-300"
+              role="alert"
+            >{{ dateRangeError }}</span>
+          </div>
+          <button
+            type="button"
+            class="btn-primary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
+            :disabled="Boolean(dateRangeError) || !filteredRecords.length"
+            :title="dateRangeError || (!filteredRecords.length ? '当前筛选没有可导出的工时记录' : '导出当前筛选范围的工时汇总和明细')"
+            @click="exportWorkHoursCsv"
+          >
+            <Download class="h-4 w-4" />导出 CSV
+          </button>
+        </div>
       </div>
 
       <div
@@ -368,7 +641,7 @@ async function submitHours(taskId: number) {
               <td>
                 <div class="flex flex-wrap gap-1.5">
                   <button
-                    v-if="record.reviewStatus === '已驳回' && record.userName === store.currentUser?.name"
+                    v-if="record.reviewStatus === '已驳回' && isCurrentUserRecord(record)"
                     type="button"
                     class="btn-secondary h-8 rounded-md px-3 text-xs"
                     @click="prepareRefill(record)"
@@ -376,7 +649,7 @@ async function submitHours(taskId: number) {
                     重填
                   </button>
                   <button
-                    v-if="record.userName === store.currentUser?.name && record.reviewStatus !== '待审核'"
+                    v-if="isCurrentUserRecord(record) && record.reviewStatus !== '待审核'"
                     type="button"
                     class="btn-secondary h-8 rounded-md px-3 text-xs"
                     :disabled="Boolean(pendingAppealFor(record.id))"
@@ -430,7 +703,7 @@ async function submitHours(taskId: number) {
           </div>
           <div class="mt-3 grid gap-2 sm:grid-cols-2">
             <button
-              v-if="record.reviewStatus === '已驳回' && record.userName === store.currentUser?.name"
+              v-if="record.reviewStatus === '已驳回' && isCurrentUserRecord(record)"
               type="button"
               class="btn-secondary h-9 w-full rounded-md text-xs"
               @click="prepareRefill(record)"
@@ -438,7 +711,7 @@ async function submitHours(taskId: number) {
               修改并重新提交
             </button>
             <button
-              v-if="record.userName === store.currentUser?.name && record.reviewStatus !== '待审核'"
+              v-if="isCurrentUserRecord(record) && record.reviewStatus !== '待审核'"
               type="button"
               class="btn-secondary h-9 w-full rounded-md text-xs"
               :disabled="Boolean(pendingAppealFor(record.id))"

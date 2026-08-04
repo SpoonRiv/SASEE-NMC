@@ -187,19 +187,8 @@ if (store.currentUser?.name) {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      eyebrow="任务管理"
-      :title="isFormalPublish ? '正式发布任务' : '创建任务草稿'"
-      :subtitle="isFormalPublish ? '审核主席或部长提交的草稿，正式发布后自动同步宣传日历。' : '主席和部长先保存草稿，由辅导员确认后正式发布。'"
-    >
-      <template #actions>
-        <span class="app-tag inline-flex h-8 items-center gap-2 rounded-md px-3 text-xs font-medium">
-          <CalendarCheck2 class="h-4 w-4" />
-          {{ isFormalPublish ? '正式发布' : '草稿模式' }}
-        </span>
-      </template>
-    </PageHeader>
+  <div class="space-y-3">
+    <PageHeader :title="isFormalPublish ? '正式发布任务' : '创建任务草稿'" />
 
     <div
       v-if="completedMessage"
@@ -216,13 +205,18 @@ if (store.currentUser?.name) {
       v-if="isFormalPublish"
       class="app-panel overflow-hidden rounded-xl"
     >
-      <div class="border-b border-[color:var(--border-soft)] p-4 sm:p-5">
-        <h2 class="text-sm font-semibold">
-          待正式发布的草稿
-        </h2>
-        <p class="app-text-muted mt-1 text-xs">
-          主席或部长完成草稿与执行安排后，由辅导员确认发布；发布后自动生成宣传日历。
-        </p>
+      <div class="flex flex-col items-start justify-between gap-3 border-b border-[color:var(--border-soft)] p-4 sm:flex-row sm:p-5">
+        <div>
+          <h2 class="text-sm font-semibold">
+            待正式发布的草稿
+          </h2>
+          <p class="app-text-muted mt-1 text-xs">
+            主席或部长完成草稿与执行安排后，由辅导员确认发布；发布后自动生成宣传日历。
+          </p>
+        </div>
+        <span class="app-tag inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium">
+          <CalendarCheck2 class="h-4 w-4" />正式发布
+        </span>
       </div>
       <div
         v-if="counselorDrafts.length"
@@ -286,13 +280,18 @@ if (store.currentUser?.name) {
       @submit.prevent="submitForm"
     >
       <section class="border-b border-[color:var(--border-soft)] p-4 sm:p-5">
-        <div class="mb-4">
-          <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
-            基本信息
-          </h2>
-          <p class="app-text-muted mt-1 text-xs">
-            明确所属活动、任务内容和计划时间。
-          </p>
+        <div class="mb-4 flex flex-col items-start justify-between gap-3 sm:flex-row">
+          <div>
+            <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
+              基本信息
+            </h2>
+            <p class="app-text-muted mt-1 text-xs">
+              明确所属活动、任务内容和计划时间。
+            </p>
+          </div>
+          <span class="app-tag inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium">
+            <CalendarCheck2 class="h-4 w-4" />草稿模式
+          </span>
         </div>
         <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <label class="space-y-1.5">

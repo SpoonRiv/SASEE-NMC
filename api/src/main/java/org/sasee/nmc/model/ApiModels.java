@@ -1,6 +1,7 @@
 package org.sasee.nmc.model;
 
 import java.util.List;
+import java.util.Map;
 
 public final class ApiModels {
 
@@ -18,6 +19,7 @@ public final class ApiModels {
         String loginName,
         String name,
         String studentNo,
+        String volunteerNo,
         String phone,
         String role,
         String postName,
@@ -143,13 +145,23 @@ public final class ApiModels {
     public record WorkHour(
         Long id,
         Long taskId,
+        Long userId,
         String userName,
+        String userStudentNo,
+        String userVolunteerNo,
+        String userOrganization,
+        String userPostName,
         double hours,
         String workDate,
         String reviewStatus,
         String reviewComment,
         String description,
+        Long editedById,
         String editedBy,
+        String editorStudentNo,
+        String editorVolunteerNo,
+        String editorOrganization,
+        String editorPostName,
         String editReason,
         double creditedHours,
         double editorCreditedHours
@@ -204,6 +216,17 @@ public final class ApiModels {
         List<WorkGroup> workGroups,
         List<RoleMatrixRow> roleMatrix,
         List<RolePermission> rolePermissions
+    ) {
+    }
+
+    public record PersonnelImportResult(
+        int importedCount,
+        int insertedCount,
+        int updatedCount,
+        int deactivatedCount,
+        Map<String, Integer> roleCounts,
+        List<String> groupNames,
+        List<String> warnings
     ) {
     }
 

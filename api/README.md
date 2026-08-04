@@ -74,9 +74,11 @@ http://localhost:5173
 
 - 数据库文件：`api/database/sqlite/media_center.db`
 - 表结构：`api/database/schema.sql`
-- 首次建库账号及权限：`api/database/seeds/users_permissions.sql`
+- 首次建库辅导员账号及权限：`api/database/seeds/users_permissions.sql`
+- 本科学生会初始 40 人名册及组别同步：`api/database/seeds/personnel_roster.sql`
 - 首次建库宣传日历：`api/database/seeds/calendar_entries.sql`
-- 当前成员、账号、组别关系已改为从 `SQLite` 读取，不再使用 `CSV`
+- 当前成员、账号、组别关系从 `SQLite` 读取；首次成功 Excel 导入前，后端启动会按内置初始名册幂等同步 40 名学生并保留辅导员
+- 成功 Excel 覆盖导入后会记录 `personnel_roster_source=xlsx-import`，后续重启保留导入结果，不再被内置初始名册覆盖
 - 全新空库只在第一次启动时导入初始数据
 - 后续启动只增量同步表结构，已有业务数据不会被删除或覆盖
 - 当前已实现的活动、任务、参与人、进度、工时、归档和操作审计均保存在 SQLite 中，后端重启后仍会保留
@@ -92,6 +94,7 @@ http://localhost:5173
 - `GET /api/dashboard/overview`
 - `GET /api/dashboard/bootstrap`
 - `GET /api/organizations/tree`
+- `POST /api/organizations/personnel/import?operatorId={id}`（仅辅导员；原始 `.xlsx` 请求体，最大 2 MiB）
 - `GET /api/activities`
 - `POST /api/activities`
 - `PATCH /api/activities/{id}`
@@ -119,6 +122,18 @@ http://localhost:5173
 - `GET /api/settings/workflow-states`
 - `GET /api/reports/summary`
 
+### 人员名册 Excel 覆盖导入
+
+导入接口只接受 `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，请求体直接发送 `.xlsx` 文件字节，不使用 JSON 或 multipart。工作表优先读取“工作人员名单”，若不存在则读取首张工作表；第 1 行表头必须依次为：
+
+```text
+姓名、学号、性别、联系方式、微信号、志愿者编号、部门、组别一、组别二
+```
+
+姓名、学号、联系方式、部门必填；学号必须是 8 位数字文本，联系方式必须是 11 位数字。志愿者编号可留空，填写后会持久化并用于工时导出。组别为空或“——”均视为未填写。导入会拒绝重复姓名、学号或非空志愿者编号、公式或损坏文件、与辅导员或其他组织账号冲突的身份，以及已属于其他组织的同名工作组。
+
+导入以单个 SQLite 事务覆盖本科学生会名册：同学号保留用户 ID 和密码，新账号默认密码为 `123456`，不在表格中的原本科学生会学生账号会软停用并移除个人权限及分组关系。辅导员和其他组织账号不会被修改；既有工作组不会删除。成功导入会在系统元数据中记录执行辅导员的 ID 和姓名。接口返回导入、新增、更新、停用人数，身份数量、有效组名和非阻塞提示。
+
 所有写接口都会在后端校验操作者身份、业务范围和当前流程节点。当前 Demo 由请求中的 `operatorId` 标识操作者，正式部署前仍需接入服务端会话或统一身份认证。
 
 ## 已落地的 V1 闭环
@@ -133,7 +148,7 @@ http://localhost:5173
 npm run api:smoke-v1
 ```
 
-测试会在随机端口启动后端并创建临时 SQLite 数据库，覆盖 7 个真实账号登录、草稿与辅导员正式发布、分组分人、成果版本与两级审核、日历联动、六类通知、工时与申诉、50/50 和加权绩效、归档门禁及重启持久性，不会连接或修改日常数据库。
+测试会在随机端口启动后端并创建临时 SQLite 数据库，覆盖 2 名辅导员与 40 名学生账号登录、Excel 名册合法/非法覆盖导入、ID 与密码保留、旧账号软停用、跨组织冲突回滚、草稿与辅导员正式发布、分组分人、成果版本与两级审核、日历联动、六类通知、工时与申诉、50/50 和加权绩效、归档门禁及重启持久性，不会连接或修改日常数据库。
 
 ## 后续迁移建议
 

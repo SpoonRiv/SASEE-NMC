@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  BellDot,
+  Bell,
   BriefcaseBusiness,
   CalendarDays,
   ChartColumnBig,
@@ -19,6 +19,7 @@ import {
 import { computed, markRaw, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import automationCollegeLogo from '@/assets/branding/automation-college-logo.png'
+import AppBrandHeader from '@/components/common/AppBrandHeader.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useAppStore } from '@/stores/app'
 import type { MenuPermissionCode } from '@/types/domain'
@@ -27,6 +28,7 @@ const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
 const { isDark, toggleTheme } = useTheme()
+const mainContent = ref<HTMLElement | null>(null)
 const showCompactNav = ref(false)
 const showNotifications = ref(false)
 const showPasswordModal = ref(false)
@@ -105,15 +107,19 @@ watch(
   () => {
     showCompactNav.value = false
     showNotifications.value = false
+    if (mainContent.value) mainContent.value.scrollTop = 0
   },
 )
 
 watch([showCompactNav, showNotifications, showPasswordModal], ([isNavigationOpen, isNotificationsOpen, isModalOpen]) => {
-  document.body.style.overflow = isNavigationOpen || isNotificationsOpen || isModalOpen ? 'hidden' : ''
+  const isOverlayOpen = isNavigationOpen || isNotificationsOpen || isModalOpen
+  document.body.style.overflow = isOverlayOpen ? 'hidden' : ''
+  if (mainContent.value) mainContent.value.style.overflowY = isOverlayOpen ? 'hidden' : ''
 })
 
 onUnmounted(() => {
   document.body.style.overflow = ''
+  if (mainContent.value) mainContent.value.style.overflowY = ''
 })
 
 function isMenuItemActive(path: string) {
@@ -187,86 +193,89 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="app-surface min-h-screen">
-    <header class="app-topbar sticky top-0 z-40">
-      <div class="flex h-16 items-stretch">
-        <div class="hidden w-60 shrink-0 items-center px-5 lg:flex">
-          <img
-            :src="automationCollegeLogo"
-            alt="自动化科学与电气工程学院"
-            class="h-10 w-auto max-w-full object-contain"
-          >
-        </div>
+  <div class="app-surface h-[100dvh] overflow-hidden">
+    <AppBrandHeader>
+      <template #leading>
+        <button
+          type="button"
+          class="btn-secondary btn-action inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md lg:hidden"
+          aria-label="打开导航菜单"
+          aria-controls="compact-navigation"
+          :aria-expanded="showCompactNav"
+          @click="showCompactNav = true"
+        >
+          <Menu class="h-5 w-5" />
+        </button>
+      </template>
 
-        <div class="flex min-w-0 flex-1 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          <div class="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              class="btn-secondary btn-action inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md lg:hidden"
-              aria-label="打开导航菜单"
-              aria-controls="compact-navigation"
-              :aria-expanded="showCompactNav"
-              @click="showCompactNav = true"
+      <template #actions>
+        <button
+          title="通知"
+          aria-label="打开通知"
+          class="btn-secondary btn-action relative inline-flex h-9 w-9 items-center justify-center rounded-md"
+          @click="openNotifications"
+        >
+          <Bell class="h-[18px] w-[18px]" />
+          <span
+            v-if="store.unreadNotificationCount"
+            class="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] leading-4 text-white"
+          >{{ store.unreadNotificationCount > 9 ? '9+' : store.unreadNotificationCount }}</span>
+        </button>
+        <button
+          title="修改密码"
+          aria-label="修改密码"
+          class="btn-secondary btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
+          @click="openPasswordModal"
+        >
+          <KeyRound class="h-[18px] w-[18px]" />
+        </button>
+        <button
+          title="退出登录"
+          aria-label="退出登录"
+          class="btn-danger btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
+          @click="handleLogout"
+        >
+          <LogOut class="h-[18px] w-[18px]" />
+        </button>
+        <button
+          :title="themeToggleLabel"
+          :aria-label="themeToggleLabel"
+          class="btn-secondary btn-action inline-flex h-9 w-9 items-center justify-center rounded-md"
+          @click="toggleTheme"
+        >
+          <component
+            :is="isDark ? SunMedium : MoonStar"
+            class="h-[18px] w-[18px]"
+          />
+        </button>
+        <div
+          v-if="store.currentUser"
+          class="ml-1 hidden h-9 min-w-0 items-center gap-2 border-l border-[color:var(--border-soft)] pl-3 sm:flex"
+          aria-label="当前登录用户"
+        >
+          <div class="min-w-0 text-right leading-tight">
+            <p
+              class="max-w-24 truncate text-xs font-semibold text-[color:var(--text-primary)] lg:max-w-32"
+              :title="store.currentUser.name"
             >
-              <Menu class="h-5 w-5" />
-            </button>
-            <div class="min-w-0">
-              <p class="truncate text-sm font-semibold text-[color:var(--text-primary)] sm:text-base">
-                学生工作新闻媒体中心工作台
-              </p>
-            </div>
+              {{ store.currentUser.name }}
+            </p>
+            <p
+              class="app-text-muted mt-0.5 hidden max-w-32 truncate text-[10px] lg:block"
+              :title="store.currentUser.studentNo"
+            >
+              {{ store.currentUser.studentNo }}
+            </p>
           </div>
-
-          <div class="flex shrink-0 items-center gap-2">
-            <button
-              title="通知"
-              aria-label="打开通知"
-              class="btn-secondary btn-action relative inline-flex h-9 w-9 items-center justify-center rounded-md"
-              @click="openNotifications"
-            >
-              <BellDot class="h-[18px] w-[18px]" />
-              <span
-                v-if="store.unreadNotificationCount"
-                class="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] leading-4 text-white"
-              >{{ store.unreadNotificationCount > 9 ? '9+' : store.unreadNotificationCount }}</span>
-            </button>
-            <button
-              :title="themeToggleLabel"
-              :aria-label="themeToggleLabel"
-              class="btn-secondary btn-action inline-flex h-9 w-9 items-center justify-center rounded-md"
-              @click="toggleTheme"
-            >
-              <component
-                :is="isDark ? SunMedium : MoonStar"
-                class="h-[18px] w-[18px]"
-              />
-            </button>
-            <button
-              title="修改密码"
-              aria-label="修改密码"
-              class="btn-secondary btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
-              @click="openPasswordModal"
-            >
-              <KeyRound class="h-[18px] w-[18px]" />
-            </button>
-            <button
-              title="退出登录"
-              aria-label="退出登录"
-              class="btn-danger btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
-              @click="handleLogout"
-            >
-              <LogOut class="h-[18px] w-[18px]" />
-            </button>
-          </div>
+          <span class="app-tag hidden shrink-0 rounded-md px-2 py-1 text-[10px] font-medium md:inline-flex">
+            {{ store.roleLabel }}
+          </span>
         </div>
-      </div>
-    </header>
+      </template>
+    </AppBrandHeader>
 
-    <aside class="app-sidebar fixed bottom-0 left-0 top-16 z-30 hidden w-60 flex-col lg:flex">
-      <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4">
-        <p class="app-text-soft px-3 pb-2 text-[11px] font-semibold tracking-[0.16em]">
-          协同工作台
-        </p>
+    <aside class="app-sidebar fixed bottom-0 left-0 top-14 z-30 hidden w-60 flex-col lg:flex">
+      <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         <nav
           class="space-y-1"
           aria-label="主要导航"
@@ -284,35 +293,28 @@ async function handleLogout() {
               class="h-[18px] w-[18px] shrink-0"
             />
             <span class="truncate">{{ item.label }}</span>
+            <span
+              v-if="item.path === '/tasks' && store.todoTaskCount"
+              class="app-tag app-nav-badge ml-auto flex min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold leading-5"
+              :title="`${store.todoTaskCount} 项待办任务`"
+            >{{ store.todoTaskCount > 99 ? '99+' : store.todoTaskCount }}</span>
           </RouterLink>
         </nav>
       </div>
-
-      <div class="border-t border-[color:var(--border-soft)] px-4 py-4">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <p class="truncate text-sm font-semibold text-[color:var(--text-primary)]">
-              {{ store.currentUser?.name }}
-            </p>
-            <p class="app-text-muted mt-0.5 truncate text-xs">
-              {{ store.currentUser?.studentNo }}
-            </p>
-          </div>
-          <span class="app-tag shrink-0 rounded-md px-2 py-1 text-[11px] font-medium">
-            {{ store.roleLabel }}
-          </span>
-        </div>
-        <div class="app-text-muted mt-3 flex items-center gap-2 border-t border-[color:var(--border-soft)] pt-3 text-xs">
-          <BellDot class="h-4 w-4 text-amber-500 dark:text-amber-300" />
-          <span>通知 / 待办</span>
-          <strong class="ml-auto text-[color:var(--text-primary)]">{{ store.unreadNotificationCount }} / {{ store.todoTaskCount }}</strong>
-        </div>
-      </div>
     </aside>
 
-    <div class="min-h-[calc(100vh-4rem)] min-w-0 lg:pl-60">
-      <main class="mx-auto min-h-[calc(100vh-64px)] w-full max-w-[1500px] px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
-        <router-view />
+    <div class="h-[calc(100dvh-3.5rem)] min-h-0 min-w-0 overflow-hidden lg:pl-60">
+      <main
+        ref="mainContent"
+        class="app-scroll-area h-full min-h-0 w-full px-4 py-3 sm:px-6 lg:px-6"
+        :class="route.name === 'tasks' ? 'overflow-y-auto md:overflow-hidden' : 'overflow-y-auto'"
+      >
+        <div
+          class="mx-auto w-full max-w-[1500px]"
+          :class="route.name === 'tasks' ? 'h-full min-h-0' : 'min-h-full'"
+        >
+          <router-view />
+        </div>
       </main>
     </div>
 
@@ -330,11 +332,11 @@ async function handleLogout() {
         id="compact-navigation"
         class="app-sidebar absolute inset-y-0 left-0 flex w-[min(86vw,320px)] flex-col"
       >
-        <div class="flex h-16 items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-4">
+        <div class="flex h-14 items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-4">
           <img
             :src="automationCollegeLogo"
             alt="自动化科学与电气工程学院"
-            class="h-9 w-auto max-w-[230px] object-contain"
+            class="h-10 w-auto max-w-[220px] object-contain dark:brightness-0 dark:invert dark:opacity-90"
           >
           <button
             type="button"
@@ -346,10 +348,7 @@ async function handleLogout() {
           </button>
         </div>
 
-        <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4">
-          <p class="app-text-soft px-3 pb-2 text-[11px] font-semibold tracking-[0.16em]">
-            协同工作台
-          </p>
+        <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <nav
             class="space-y-1"
             aria-label="移动端主要导航"
@@ -367,7 +366,12 @@ async function handleLogout() {
                 :is="item.icon"
                 class="h-[18px] w-[18px] shrink-0"
               />
-              <span>{{ item.label }}</span>
+              <span class="truncate">{{ item.label }}</span>
+              <span
+                v-if="item.path === '/tasks' && store.todoTaskCount"
+                class="app-tag app-nav-badge ml-auto flex min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold leading-5"
+                :title="`${store.todoTaskCount} 项待办任务`"
+              >{{ store.todoTaskCount > 99 ? '99+' : store.todoTaskCount }}</span>
             </RouterLink>
           </nav>
         </div>

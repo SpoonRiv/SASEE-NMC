@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     student_no TEXT NOT NULL UNIQUE,
+    volunteer_no TEXT NOT NULL DEFAULT '' CHECK(length(volunteer_no)<=64),
     login_name TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     phone TEXT NOT NULL,

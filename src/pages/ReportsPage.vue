@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { Download } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useAppStore } from '@/stores/app'
+import { downloadCsv, localDateKey } from '@/utils/csv'
 
 const store = useAppStore()
 const taskMax = computed(() => Math.max(...store.taskStatusBoard.map((item) => item.value), 1))
@@ -26,10 +27,6 @@ const metricCards = computed(() => [
 
 function width(value: number, max: number) {
   return `${Math.max((value / max) * 100, value ? 6 : 0)}%`
-}
-
-function csvCell(value: string | number | boolean) {
-  return `"${String(value).replace(/"/g, '""')}"`
 }
 
 function exportCsv() {
@@ -62,24 +59,17 @@ function exportCsv() {
       task.archiveLink ?? '',
     ]),
   ]
-  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}`
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `SASEE-NMC_V1统计_${new Date().toISOString().slice(0, 10)}.csv`
-  anchor.click()
-  URL.revokeObjectURL(url)
+  downloadCsv(`SASEE-NMC_V1统计_${localDateKey()}.csv`, rows)
 }
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      eyebrow="数据分析"
-      title="统计报表"
-      subtitle="按当前账号的数据范围汇总 V1 核心指标，并可导出明细。"
-    >
-      <template #actions>
+  <div class="space-y-3">
+    <PageHeader title="统计报表" />
+
+    <section class="app-panel overflow-hidden">
+      <div class="flex items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-3 py-2.5 sm:px-4">
+        <span class="app-text-muted text-xs">核心指标</span>
         <button
           type="button"
           class="btn-primary inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm"
@@ -87,23 +77,22 @@ function exportCsv() {
         >
           <Download class="h-4 w-4" />导出 CSV
         </button>
-      </template>
-    </PageHeader>
-
-    <section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      <article
-        v-for="metric in metricCards"
-        :key="metric.code"
-        class="app-panel min-w-0 p-4"
-      >
-        <p class="app-text-muted text-xs">
-          {{ metric.label }}
-        </p>
-        <strong class="mt-2 block break-words text-2xl font-semibold text-[color:var(--text-primary)]">{{ metric.value }}</strong>
-        <p class="app-text-soft mt-2 text-xs leading-5">
-          {{ metric.description }}
-        </p>
-      </article>
+      </div>
+      <div class="grid gap-3 bg-[color:var(--surface-secondary)] p-3 sm:grid-cols-2 xl:grid-cols-3">
+        <article
+          v-for="metric in metricCards"
+          :key="metric.code"
+          class="min-w-0 rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] p-4"
+        >
+          <p class="app-text-muted text-xs">
+            {{ metric.label }}
+          </p>
+          <strong class="mt-2 block break-words text-2xl font-semibold text-[color:var(--text-primary)]">{{ metric.value }}</strong>
+          <p class="app-text-soft mt-2 text-xs leading-5">
+            {{ metric.description }}
+          </p>
+        </article>
+      </div>
     </section>
 
     <section class="app-panel overflow-hidden">

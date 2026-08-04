@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { Search, ShieldCheck, X } from '@lucide/vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { CheckCircle2, Download, FileSpreadsheet, Search, ShieldCheck, Upload, X } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useAppStore } from '@/stores/app'
-import type { MenuPermissionCode, User, UserRole } from '@/types/domain'
+import type { MenuPermissionCode, PersonnelImportResult, User, UserRole } from '@/types/domain'
 
 const store = useAppStore()
 
@@ -15,15 +15,29 @@ const selectedRole = ref<UserRole | null>(null)
 const permissionDraft = ref<MenuPermissionCode[]>([])
 const permissionError = ref('')
 const submitting = ref(false)
+const importFileInput = ref<HTMLInputElement | null>(null)
+const importTrigger = ref<HTMLButtonElement | null>(null)
+const importConfirmButton = ref<HTMLButtonElement | null>(null)
+const importDialog = ref<HTMLElement | null>(null)
+const showImportDialog = ref(false)
+const selectedImportFile = ref<File | null>(null)
+const importError = ref('')
+const importValidationError = ref('')
+const importing = ref(false)
+const importResult = ref<PersonnelImportResult | null>(null)
+
+const MAX_IMPORT_FILE_SIZE = 2 * 1024 * 1024
 
 const roleOptions: Array<{ value: UserRole; label: string }> = [
   { value: 'COUNSELOR', label: '辅导员' },
-  { value: 'MINISTER', label: '主席 / 部长' },
-  { value: 'LEADER', label: '组长' },
-  { value: 'CORE_MEMBER', label: '骨干' },
+  { value: 'MINISTER', label: '主席部长' },
+  { value: 'LEADER', label: '副部长' },
+  { value: 'CORE_MEMBER', label: '成员' },
 ]
+const memberRoleOptions = roleOptions.filter((option) => option.value !== 'COUNSELOR')
 
 const canConfigurePermissions = computed(() => store.currentUser?.role === 'COUNSELOR')
+const canImportRoster = computed(() => store.currentUser?.role === 'COUNSELOR')
 const workGroupOptions = computed(() =>
   store.workGroups.map((group) => group.name).sort((left, right) => left.localeCompare(right, 'zh-CN')),
 )
@@ -36,10 +50,13 @@ const selectedRoleOption = computed(
 const selectedRoleMemberCount = computed(
   () => store.users.filter((user) => user.role === selectedRole.value).length,
 )
+const organizationUsers = computed(() =>
+  store.users.filter((user) => user.organization === '本科学生会'),
+)
 const filteredUsers = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase()
 
-  return store.users.filter((user) => {
+  return organizationUsers.value.filter((user) => {
     if (roleFilter.value && user.role !== roleFilter.value) {
       return false
     }
@@ -54,6 +71,7 @@ const filteredUsers = computed(() => {
       user.name,
       user.studentNo,
       user.loginName,
+      user.phone,
       user.identityTag,
       user.postName,
       ...store.getJoinedGroups(user),
@@ -71,13 +89,27 @@ const activeFilterCount = computed(
     Number(Boolean(roleFilter.value)) +
     Number(Boolean(workGroupFilter.value)),
 )
+const importRoleSummary = computed(() => {
+  if (!importResult.value) {
+    return ''
+  }
+  const labels: Record<string, string> = {
+    MINISTER: '主席部长',
+    LEADER: '副部长',
+    CORE_MEMBER: '成员',
+  }
+  return ['MINISTER', 'LEADER', 'CORE_MEMBER']
+    .filter((role) => (importResult.value?.roleCounts[role] ?? 0) > 0)
+    .map((role) => `${labels[role]} ${importResult.value?.roleCounts[role] ?? 0} 人`)
+    .join('、')
+})
 
 function roleText(role: UserRole) {
   return roleOptions.find((option) => option.value === role)?.label ?? '成员'
 }
 
 function identityText(user: User) {
-  return user.identityTag?.trim() || roleText(user.role)
+  return user.role === 'MINISTER' ? roleText(user.role) : user.identityTag?.trim() || roleText(user.role)
 }
 
 function workGroupText(user: User) {
@@ -140,6 +172,91 @@ function clearFilters() {
   workGroupFilter.value = ''
 }
 
+function chooseImportFile() {
+  if (!canImportRoster.value || importing.value) {
+    return
+  }
+  importValidationError.value = ''
+  if (importFileInput.value) {
+    importFileInput.value.value = ''
+    importFileInput.value.click()
+  }
+}
+
+function handleImportFileSelected(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) {
+    return
+  }
+
+  importResult.value = null
+  importValidationError.value = ''
+  if (!file.name.toLocaleLowerCase().endsWith('.xlsx')) {
+    importValidationError.value = '请选择扩展名为 .xlsx 的 Excel 工作簿。'
+    return
+  }
+  if (file.size > MAX_IMPORT_FILE_SIZE) {
+    importValidationError.value = '文件不能超过 2 MiB，请精简工作簿后重试。'
+    return
+  }
+
+  selectedImportFile.value = file
+  importError.value = ''
+  showImportDialog.value = true
+}
+
+function closeImportDialog() {
+  if (importing.value) {
+    return
+  }
+  showImportDialog.value = false
+  selectedImportFile.value = null
+  importError.value = ''
+}
+
+function trapImportDialogFocus(event: KeyboardEvent) {
+  const dialog = importDialog.value
+  if (!dialog) {
+    return
+  }
+  const focusable = [...dialog.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  )]
+  if (!focusable.length) {
+    return
+  }
+  const first = focusable[0]
+  const last = focusable[focusable.length - 1]
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+async function confirmPersonnelImport() {
+  const file = selectedImportFile.value
+  if (!file || importing.value || !canImportRoster.value) {
+    return
+  }
+
+  importing.value = true
+  importError.value = ''
+  try {
+    importResult.value = await store.importPersonnelRoster(file)
+    showImportDialog.value = false
+    selectedImportFile.value = null
+  } catch (error) {
+    importError.value = error instanceof Error ? error.message : '导入失败，请稍后重试。'
+  } finally {
+    importing.value = false
+  }
+}
+
 function openPermissionEditor(role: UserRole) {
   if (!canEditRole(role)) {
     return
@@ -192,8 +309,17 @@ async function savePermissions() {
   closePermissionEditor()
 }
 
-watch(showPermissionDialog, (isOpen) => {
+watch(() => showPermissionDialog.value || showImportDialog.value, (isOpen) => {
   document.body.style.overflow = isOpen ? 'hidden' : ''
+})
+
+watch(showImportDialog, async (isOpen) => {
+  await nextTick()
+  if (isOpen) {
+    importConfirmButton.value?.focus()
+  } else {
+    importTrigger.value?.focus()
+  }
 })
 
 onBeforeUnmount(() => {
@@ -202,12 +328,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-5">
-    <PageHeader
-      eyebrow="人员与访问控制"
-      title="组织权限"
-      subtitle="按身份统一配置菜单权限，并查看成员岗位与工作组。"
-    />
+  <div class="space-y-3">
+    <PageHeader title="组织权限" />
 
     <section class="app-panel overflow-hidden">
       <header class="flex flex-col gap-2 border-b border-[color:var(--border-soft)] px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-5">
@@ -220,7 +342,7 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <p class="text-xs text-[color:var(--text-tertiary)]">
-          宣传日历为固定菜单；主席 / 部长保留任务发布流程入口，用于创建草稿。
+          宣传日历为固定菜单；主席部长保留任务发布流程入口，用于创建草稿。
         </p>
       </header>
 
@@ -281,21 +403,50 @@ onBeforeUnmount(() => {
 
     <section class="app-panel overflow-hidden">
       <header class="border-b border-[color:var(--border-soft)] px-4 py-4 sm:px-5">
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="font-semibold text-[color:var(--text-primary)]">
               成员与岗位
             </h2>
             <p class="mt-1 text-sm text-[color:var(--text-secondary)]">
-              当前共 {{ store.users.length }} 名成员
+              当前共 {{ organizationUsers.length }} 名成员
             </p>
           </div>
-          <span
-            v-if="activeFilterCount"
-            class="text-xs text-[color:var(--text-tertiary)]"
-          >
-            筛选结果 {{ filteredUsers.length }} 人
-          </span>
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <span
+              v-if="activeFilterCount"
+              class="mr-1 text-xs text-[color:var(--text-tertiary)]"
+            >
+              筛选结果 {{ filteredUsers.length }} 人
+            </span>
+            <a
+              href="/人员名单导入模板.xlsx"
+              download="人员名单导入模板.xlsx"
+              class="btn-secondary inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs"
+            >
+              <Download :size="15" />
+              下载模板
+            </a>
+            <template v-if="canImportRoster">
+              <button
+                ref="importTrigger"
+                type="button"
+                class="btn-primary inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+                :disabled="importing"
+                @click="chooseImportFile"
+              >
+                <Upload :size="15" />
+                导入覆盖
+              </button>
+              <input
+                ref="importFileInput"
+                type="file"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                class="hidden"
+                @change="handleImportFileSelected"
+              >
+            </template>
+          </div>
         </div>
 
         <div class="mt-4 grid gap-3 xl:grid-cols-[minmax(280px,1fr)_180px_220px_auto] xl:items-end">
@@ -312,7 +463,7 @@ onBeforeUnmount(() => {
                 v-model="keyword"
                 type="search"
                 class="app-input h-10 w-full rounded-lg pl-10 pr-3 text-sm"
-                placeholder="姓名、账号、身份、岗位或工作组"
+                placeholder="姓名、账号、联系方式、身份、岗位或工作组"
               >
             </span>
           </label>
@@ -329,7 +480,7 @@ onBeforeUnmount(() => {
                 全部身份
               </option>
               <option
-                v-for="option in roleOptions"
+                v-for="option in memberRoleOptions"
                 :key="option.value"
                 :value="option.value"
               >
@@ -375,11 +526,56 @@ onBeforeUnmount(() => {
       </header>
 
       <div
+        v-if="importValidationError"
+        class="border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200 sm:px-5"
+        role="alert"
+      >
+        {{ importValidationError }}
+      </div>
+
+      <div
+        v-if="importResult"
+        class="border-b border-emerald-200 bg-emerald-50 px-4 py-3.5 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100 sm:px-5"
+        role="status"
+      >
+        <div class="flex items-start gap-2.5">
+          <CheckCircle2
+            :size="18"
+            class="mt-0.5 shrink-0"
+          />
+          <div class="min-w-0">
+            <p class="font-medium">
+              导入完成：共 {{ importResult.importedCount }} 人，新增 {{ importResult.insertedCount }} 人，更新 {{ importResult.updatedCount }} 人，停用名单外账号 {{ importResult.deactivatedCount }} 人。
+            </p>
+            <p
+              v-if="importRoleSummary || importResult.groupNames.length"
+              class="mt-1 text-xs leading-5 opacity-90"
+            >
+              <span v-if="importRoleSummary">身份：{{ importRoleSummary }}</span>
+              <span v-if="importRoleSummary && importResult.groupNames.length">；</span>
+              <span v-if="importResult.groupNames.length">工作组：{{ importResult.groupNames.join('、') }}</span>
+            </p>
+            <ul
+              v-if="importResult.warnings.length"
+              class="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-amber-800 dark:text-amber-200"
+            >
+              <li
+                v-for="warning in importResult.warnings"
+                :key="warning"
+              >
+                {{ warning }}
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div
         v-if="filteredUsers.length"
         class="hidden lg:block"
       >
         <div class="app-table-wrap rounded-none border-0">
-          <table class="app-table min-w-[760px] text-sm">
+          <table class="app-table min-w-[920px] text-sm">
             <thead>
               <tr>
                 <th class="w-[120px]">
@@ -387,6 +583,9 @@ onBeforeUnmount(() => {
                 </th>
                 <th class="w-[140px]">
                   账号
+                </th>
+                <th class="w-[140px]">
+                  联系方式
                 </th>
                 <th class="w-[120px]">
                   身份
@@ -417,6 +616,9 @@ onBeforeUnmount(() => {
                   >
                     登录名 {{ user.loginName }}
                   </p>
+                </td>
+                <td class="leading-5 text-[color:var(--text-secondary)]">
+                  {{ user.phone }}
                 </td>
                 <td>
                   <span class="inline-flex rounded-md bg-[color:var(--accent-soft)] px-2 py-1 text-xs font-medium text-[color:var(--accent)]">
@@ -473,6 +675,14 @@ onBeforeUnmount(() => {
               </dt>
               <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
                 {{ workGroupText(user) }}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-xs text-[color:var(--text-tertiary)]">
+                联系方式
+              </dt>
+              <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
+                {{ user.phone }}
               </dd>
             </div>
           </dl>
@@ -616,6 +826,120 @@ onBeforeUnmount(() => {
               </button>
             </footer>
           </form>
+        </section>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div
+        v-if="showImportDialog && selectedImportFile"
+        class="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+        @click.self="closeImportDialog"
+        @keydown.esc.prevent.stop="closeImportDialog"
+      >
+        <section
+          ref="importDialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="personnel-import-dialog-title"
+          aria-describedby="personnel-import-dialog-description"
+          class="app-panel flex w-full max-w-xl flex-col overflow-hidden rounded-b-none rounded-t-2xl sm:rounded-2xl"
+          @keydown.tab="trapImportDialogFocus"
+        >
+          <header class="flex items-start justify-between gap-4 border-b border-[color:var(--border-soft)] px-5 py-4">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <FileSpreadsheet
+                  :size="19"
+                  class="shrink-0 text-[color:var(--accent)]"
+                />
+                <h2
+                  id="personnel-import-dialog-title"
+                  class="text-base font-semibold text-[color:var(--text-primary)]"
+                >
+                  导入覆盖本科学生会名单
+                </h2>
+              </div>
+              <p
+                id="personnel-import-dialog-description"
+                class="mt-1.5 text-sm text-[color:var(--text-secondary)]"
+              >
+                请确认本次导入文件和覆盖范围。
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn-secondary flex size-9 shrink-0 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-60"
+              aria-label="关闭人员导入确认"
+              :disabled="importing"
+              @click="closeImportDialog"
+            >
+              <X :size="17" />
+            </button>
+          </header>
+
+          <div class="px-5 py-4">
+            <div class="flex items-center gap-3 rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-3.5 py-3">
+              <FileSpreadsheet
+                :size="20"
+                class="shrink-0 text-[color:var(--accent)]"
+              />
+              <div class="min-w-0">
+                <p class="text-xs text-[color:var(--text-tertiary)]">
+                  待导入文件
+                </p>
+                <p class="mt-0.5 truncate text-sm font-medium text-[color:var(--text-primary)]">
+                  {{ selectedImportFile.name }}
+                </p>
+              </div>
+            </div>
+
+            <div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm leading-6 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+              <p class="font-medium">
+                确认后将执行以下操作：
+              </p>
+              <ul class="mt-1 list-disc space-y-0.5 pl-5">
+                <li>以该表格覆盖本科学生会当前人员名单；</li>
+                <li>名单外的本科学生会账号将被停用；</li>
+                <li>辅导员账号及其权限不受影响。</li>
+              </ul>
+            </div>
+
+            <p
+              v-if="importError"
+              class="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm leading-5 text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
+              role="alert"
+            >
+              {{ importError }}
+            </p>
+            <p
+              v-if="importing"
+              class="mt-4 text-xs text-[color:var(--text-tertiary)]"
+              role="status"
+            >
+              正在导入并刷新人员数据，请勿关闭此窗口。
+            </p>
+          </div>
+
+          <footer class="safe-panel-bottom flex items-center justify-end gap-2 border-t border-[color:var(--border-soft)] px-5 py-4">
+            <button
+              type="button"
+              class="btn-secondary h-10 rounded-lg px-4 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+              :disabled="importing"
+              @click="closeImportDialog"
+            >
+              取消
+            </button>
+            <button
+              ref="importConfirmButton"
+              type="button"
+              class="btn-primary h-10 min-w-[112px] rounded-lg px-4 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+              :disabled="importing"
+              @click="confirmPersonnelImport"
+            >
+              {{ importing ? '导入中…' : '确认覆盖导入' }}
+            </button>
+          </footer>
         </section>
       </div>
     </Teleport>
