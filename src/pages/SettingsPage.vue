@@ -84,7 +84,7 @@ const store = useAppStore()
           岗位职责模板
         </h2>
         <p class="app-text-muted mt-0.5 text-xs">
-          角色决定业务操作能力，个人菜单权限在“组织权限”中配置。
+          角色决定业务操作能力，身份菜单权限在“组织权限”中统一配置。
         </p>
       </header>
       <div class="overflow-x-auto">

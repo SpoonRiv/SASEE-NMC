@@ -48,3 +48,30 @@ INSERT OR IGNORE INTO user_menu_permissions (user_id, permission_code)
 SELECT users.id, default_permissions.permission_code
 FROM users
 JOIN default_permissions ON default_permissions.role = users.role;
+
+WITH default_role_permissions(role, permission_code) AS (
+    VALUES
+        ('COUNSELOR', 'ORGANIZATION'),
+        ('COUNSELOR', 'ACTIVITIES'),
+        ('COUNSELOR', 'CALENDAR'),
+        ('COUNSELOR', 'PUBLISH_TASK'),
+        ('COUNSELOR', 'TASKS'),
+        ('COUNSELOR', 'WORKHOURS'),
+        ('COUNSELOR', 'REPORTS'),
+        ('COUNSELOR', 'SETTINGS'),
+        ('MINISTER', 'ORGANIZATION'),
+        ('MINISTER', 'ACTIVITIES'),
+        ('MINISTER', 'CALENDAR'),
+        ('MINISTER', 'PUBLISH_TASK'),
+        ('MINISTER', 'TASKS'),
+        ('MINISTER', 'WORKHOURS'),
+        ('MINISTER', 'REPORTS'),
+        ('LEADER', 'CALENDAR'),
+        ('LEADER', 'TASKS'),
+        ('LEADER', 'WORKHOURS'),
+        ('CORE_MEMBER', 'CALENDAR'),
+        ('CORE_MEMBER', 'TASKS'),
+        ('CORE_MEMBER', 'WORKHOURS')
+)
+INSERT OR IGNORE INTO role_menu_permissions (role, permission_code)
+SELECT role, permission_code FROM default_role_permissions;

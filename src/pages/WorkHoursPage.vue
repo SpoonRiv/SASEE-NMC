@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { Clock3, RotateCcw, Search, X } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
@@ -10,57 +10,95 @@ const store = useAppStore()
 const keyword = ref('')
 const statusFilter = ref<WorkHourStatus | ''>('')
 const reviewingRecordId = ref<number | null>(null)
-const reviewHours = ref('')
 const reviewComment = ref('')
+const emergencyEdit = ref(false)
+const emergencyHours = ref('')
+const emergencyDescription = ref('')
+const emergencyReason = ref('')
 const feedback = ref('')
-const hourDrafts = reactive<Record<number, string>>({})
-const hourCommentDrafts = reactive<Record<number, string>>({})
+const errorMessage = ref('')
+const busy = ref(false)
+const refillRecordId = ref<number | null>(null)
+const appealRecordId = ref<number | null>(null)
+const appealRequestedHours = ref('')
+const appealReason = ref('')
+const reviewingAppealId = ref<number | null>(null)
+const appealReviewComment = ref('')
+const hourDrafts = reactive<Record<number, { workDate: string; hours: string; description: string }>>({})
 
 const filteredRecords = computed(() => {
-  const normalizedKeyword = keyword.value.trim().toLocaleLowerCase()
+  const query = keyword.value.trim().toLocaleLowerCase()
   return store.visibleWorkHours.filter((record) => {
     const task = store.taskItems.find((item) => item.id === record.taskId)
-    const matchesKeyword =
-      !normalizedKeyword ||
-      [record.userName, record.reviewComment ?? '', task?.taskName ?? ''].some((value) =>
-        value.toLocaleLowerCase().includes(normalizedKeyword),
-      )
-    const matchesStatus = !statusFilter.value || record.reviewStatus === statusFilter.value
-    return matchesKeyword && matchesStatus
+    const matchesKeyword = !query || [
+      record.userName,
+      record.description ?? '',
+      record.reviewComment ?? '',
+      record.editedBy ?? '',
+      task?.taskName ?? '',
+    ].some((value) => value.toLocaleLowerCase().includes(query))
+    return matchesKeyword && (!statusFilter.value || record.reviewStatus === statusFilter.value)
   })
 })
 
-const pendingHourTasks = computed(() =>
-  store.visibleTaskItems.filter((task) => task.status === '待填报工时'),
-)
-
+const pendingHourTasks = computed(() => {
+  const user = store.currentUser
+  if (!user) return []
+  return store.visibleTaskItems.filter((task) =>
+    task.needWorkHour &&
+    task.publicationStatus !== '草稿' &&
+    task.status === '待填报工时' &&
+    store.taskParticipants(task).some((participant) => participant.userId === user.id || participant.userName === user.name),
+  )
+})
 const reviewingRecord = computed(() =>
   store.workHourItems.find((item) => item.id === reviewingRecordId.value) ?? null,
 )
-
-const totalHours = computed(() =>
-  store.visibleWorkHours.reduce((total, item) => total + item.hours, 0),
+const totalEffectiveHours = computed(() =>
+  store.visibleWorkHours
+    .filter((item) => item.reviewStatus === '已通过')
+    .reduce((total, item) => total + (item.creditedHours ?? item.hours) + (item.editorCreditedHours ?? 0), 0),
 )
-
 const pendingReviewCount = computed(() =>
   store.visibleWorkHours.filter((item) => item.reviewStatus === '待审核').length,
 )
-
 const hasActiveFilters = computed(() => Boolean(keyword.value.trim() || statusFilter.value))
-
-watch(
-  () => store.workHourItems,
-  (items) => {
-    items.forEach((record) => {
-      hourDrafts[record.id] ||= String(record.hours)
-      hourCommentDrafts[record.id] ||= record.reviewComment ?? ''
-    })
-  },
-  { immediate: true, deep: true },
+const canEmergencyEdit = computed(() => store.currentUser?.role === 'MINISTER')
+const appealRecord = computed(() =>
+  store.workHourItems.find((item) => item.id === appealRecordId.value) ?? null,
 )
+const reviewingAppeal = computed(() =>
+  store.workHourAppeals.find((item) => item.id === reviewingAppealId.value) ?? null,
+)
+const canReviewAppeals = computed(() =>
+  store.currentUser?.role === 'COUNSELOR' || store.currentUser?.role === 'MINISTER',
+)
+
+function canReviewRecord(record: WorkHourRecord) {
+  return store.roleCapabilities.canReviewWorkHours && record.reviewStatus === '待审核' &&
+    record.userName !== store.currentUser?.name && record.editedBy !== store.currentUser?.name
+}
+
+function canReviewAppeal(appealId: number) {
+  const appeal = store.workHourAppeals.find((item) => item.id === appealId)
+  const sourceRecord = appeal
+    ? store.workHourItems.find((item) => item.id === appeal.workHourId)
+    : null
+  return Boolean(canReviewAppeals.value && appeal && appeal.status === '待处理' &&
+    appeal.applicantName !== store.currentUser?.name && sourceRecord?.editedBy !== store.currentUser?.name)
+}
 
 function taskName(record: WorkHourRecord) {
   return store.taskItems.find((item) => item.id === record.taskId)?.taskName ?? `任务 #${record.taskId}`
+}
+
+function draftFor(taskId: number) {
+  hourDrafts[taskId] ??= {
+    workDate: new Date().toISOString().slice(0, 10),
+    hours: '',
+    description: '',
+  }
+  return hourDrafts[taskId]
 }
 
 function resetFilters() {
@@ -68,49 +106,152 @@ function resetFilters() {
   statusFilter.value = ''
 }
 
-function openReview(record: WorkHourRecord) {
-  if (!store.roleCapabilities.canReviewWorkHours || record.reviewStatus !== '待审核') {
+function pendingAppealFor(recordId: number) {
+  return store.workHourAppeals.find((item) => item.workHourId === recordId && item.status === '待处理')
+}
+
+function openAppeal(record: WorkHourRecord) {
+  if (record.userName !== store.currentUser?.name || record.reviewStatus === '待审核' || pendingAppealFor(record.id)) return
+  appealRecordId.value = record.id
+  appealRequestedHours.value = String(record.hours)
+  appealReason.value = ''
+  errorMessage.value = ''
+}
+
+function closeAppeal() {
+  appealRecordId.value = null
+  appealRequestedHours.value = ''
+  appealReason.value = ''
+  reviewingAppealId.value = null
+  appealReviewComment.value = ''
+  errorMessage.value = ''
+}
+
+async function submitAppeal() {
+  const record = appealRecord.value
+  if (!record || !Number(appealRequestedHours.value) || !appealReason.value.trim()) {
+    errorMessage.value = '请填写申请工时和申诉原因。'
     return
   }
+  busy.value = true
+  try {
+    await store.submitWorkHourAppeal(record.id, Number(appealRequestedHours.value), appealReason.value)
+    feedback.value = '工时申诉已提交，等待辅导员或主席 / 部长审批。'
+    closeAppeal()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '申诉提交失败。'
+  } finally {
+    busy.value = false
+  }
+}
+
+function openAppealReview(appealId: number) {
+  if (!canReviewAppeal(appealId)) return
+  reviewingAppealId.value = appealId
+  appealReviewComment.value = ''
+  errorMessage.value = ''
+}
+
+async function submitAppealReview(status: '已通过' | '已驳回') {
+  if (!reviewingAppeal.value || !appealReviewComment.value.trim()) {
+    errorMessage.value = '请填写申诉审批意见。'
+    return
+  }
+  busy.value = true
+  try {
+    await store.reviewWorkHourAppeal(reviewingAppeal.value.id, status, appealReviewComment.value)
+    feedback.value = status === '已通过' ? '申诉已通过并更新工时。' : '申诉已驳回。'
+    closeAppeal()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '申诉审批失败。'
+  } finally {
+    busy.value = false
+  }
+}
+
+function openReview(record: WorkHourRecord) {
+  if (!canReviewRecord(record)) return
   reviewingRecordId.value = record.id
-  reviewHours.value = String(record.hours)
-  reviewComment.value = record.reviewComment ?? ''
-  feedback.value = ''
+  reviewComment.value = ''
+  emergencyEdit.value = false
+  emergencyHours.value = String(record.hours)
+  emergencyDescription.value = record.description ?? ''
+  emergencyReason.value = ''
+  errorMessage.value = ''
 }
 
 function closeReview() {
   reviewingRecordId.value = null
-  reviewHours.value = ''
   reviewComment.value = ''
+  emergencyEdit.value = false
+  emergencyHours.value = ''
+  emergencyDescription.value = ''
+  emergencyReason.value = ''
+  errorMessage.value = ''
+}
+
+async function prepareRefill(record: WorkHourRecord) {
+  hourDrafts[record.taskId] = {
+    workDate: record.workDate,
+    hours: String(record.hours),
+    description: record.description ?? '',
+  }
+  refillRecordId.value = record.id
+  feedback.value = `已带入 ${record.workDate} 的退回记录，请修改后重新提交。`
+  await nextTick()
+  document.getElementById(`workhour-task-${record.taskId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 async function submitReview(status: '已通过' | '已驳回') {
   const record = reviewingRecord.value
-  const hours = Number(reviewHours.value)
-  if (!record || !hours) {
-    feedback.value = '请输入有效工时。'
+  if (!record || !reviewComment.value.trim()) {
+    errorMessage.value = '请填写审核意见。'
     return
   }
-  await store.updateWorkHour(record.id, hours, reviewComment.value)
-  await store.reviewWorkHour(
-    record.id,
-    status,
-    reviewComment.value || (status === '已通过' ? '审核通过。' : '请补充说明后重新提交。'),
-  )
-  feedback.value = status === '已通过' ? '工时已审核通过。' : '工时已驳回。'
-  closeReview()
+  if (emergencyEdit.value && (!Number(emergencyHours.value) || !emergencyDescription.value.trim() || !emergencyReason.value.trim())) {
+    errorMessage.value = '紧急代改必须完整填写工时、说明和代改原因。'
+    return
+  }
+  busy.value = true
+  errorMessage.value = ''
+  try {
+    if (emergencyEdit.value) {
+      await store.emergencyEditWorkHour(
+        record.id,
+        Number(emergencyHours.value),
+        emergencyDescription.value,
+        emergencyReason.value,
+      )
+    }
+    await store.reviewWorkHour(record.id, status, reviewComment.value)
+    feedback.value = status === '已通过' ? '工时已审核通过。' : '工时已退回填报人修改。'
+    closeReview()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '审核失败，请稍后重试。'
+  } finally {
+    busy.value = false
+  }
 }
 
-function submitHours(taskId: number) {
-  const hours = Number(hourDrafts[taskId] ?? '')
-  if (!hours) {
-    feedback.value = '请输入有效工时。'
+async function submitHours(taskId: number) {
+  const draft = draftFor(taskId)
+  const hours = Number(draft.hours)
+  if (!draft.workDate || !hours || !draft.description.trim()) {
+    errorMessage.value = '请完整填写工作日期、工时和工作说明。'
     return
   }
-  store.submitWorkHour(taskId, hours, hourCommentDrafts[taskId] ?? '补充本次任务工时说明')
-  hourDrafts[taskId] = ''
-  hourCommentDrafts[taskId] = ''
-  feedback.value = '工时已提交，等待审核。'
+  busy.value = true
+  errorMessage.value = ''
+  try {
+    await store.submitWorkHour(taskId, draft.workDate, hours, draft.description)
+    hourDrafts[taskId] = { workDate: new Date().toISOString().slice(0, 10), hours: '', description: '' }
+    feedback.value = '工时已提交，等待审核。可继续按其他日期填报。'
+    refillRecordId.value = null
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '提交失败，请稍后重试。'
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
@@ -119,92 +260,82 @@ function submitHours(taskId: number) {
     <PageHeader
       eyebrow="工作量管理"
       title="工时管理"
-      subtitle="统一查看任务工时台账、待填报任务与审核状态。"
+      subtitle="参与人可按日期分次填报；审核通过后才计入有效工时。"
     >
       <template #actions>
-        <div class="flex items-center gap-2 text-xs">
-          <span class="app-tag rounded-md px-2.5 py-1.5">累计 {{ totalHours.toFixed(1) }} h</span>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="app-tag rounded-md px-2.5 py-1.5">有效 {{ totalEffectiveHours.toFixed(1) }} h</span>
           <span class="app-tag rounded-md px-2.5 py-1.5">待审 {{ pendingReviewCount }}</span>
         </div>
       </template>
     </PageHeader>
 
-    <section class="app-panel overflow-hidden">
-      <div class="border-b border-[color:var(--border-soft)] p-3">
-        <div class="grid gap-2 md:grid-cols-[minmax(240px,1fr)_180px_auto]">
-          <label class="relative">
-            <span class="sr-only">搜索工时记录</span>
-            <Search class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-            <input
-              v-model="keyword"
-              type="search"
-              class="app-input h-9 w-full pr-3 pl-9 text-sm"
-              placeholder="搜索任务、成员或说明"
-            >
-          </label>
-          <select
-            v-model="statusFilter"
-            class="app-input h-9 px-3 text-sm"
-            aria-label="筛选审核状态"
-          >
-            <option value="">
-              全部审核状态
-            </option>
-            <option value="待审核">
-              待审核
-            </option>
-            <option value="已通过">
-              已通过
-            </option>
-            <option value="已驳回">
-              已驳回
-            </option>
-          </select>
-          <button
-            type="button"
-            class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
-            :disabled="!hasActiveFilters"
-            @click="resetFilters"
-          >
-            <RotateCcw class="h-4 w-4" />
-            重置
-          </button>
-        </div>
-      </div>
+    <p
+      v-if="feedback"
+      class="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200"
+      role="status"
+    >
+      {{ feedback }}
+    </p>
+    <p
+      v-if="errorMessage && !reviewingRecord"
+      class="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-200"
+      role="alert"
+    >
+      {{ errorMessage }}
+    </p>
 
-      <div class="flex items-center justify-between border-b border-[color:var(--border-soft)] px-4 py-2 text-xs">
-        <span class="app-text-muted">工时记录 {{ filteredRecords.length }} 条</span>
-        <span
-          v-if="feedback"
-          class="text-[color:var(--accent)]"
-          role="status"
+    <section class="app-panel overflow-hidden">
+      <div class="grid gap-2 border-b border-[color:var(--border-soft)] p-3 md:grid-cols-[minmax(240px,1fr)_180px_auto]">
+        <label class="relative"><span class="sr-only">搜索工时记录</span><Search class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" /><input
+          v-model="keyword"
+          type="search"
+          class="app-input h-9 w-full pr-3 pl-9 text-sm"
+          placeholder="搜索任务、成员、说明或代改人"
+        ></label>
+        <select
+          v-model="statusFilter"
+          class="app-input h-9 px-3 text-sm"
+          aria-label="筛选审核状态"
         >
-          {{ feedback }}
-        </span>
+          <option value="">
+            全部审核状态
+          </option><option value="待审核">
+            待审核
+          </option><option value="已通过">
+            已通过
+          </option><option value="已驳回">
+            已驳回
+          </option>
+        </select>
+        <button
+          type="button"
+          class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
+          :disabled="!hasActiveFilters"
+          @click="resetFilters"
+        >
+          <RotateCcw class="h-4 w-4" />重置
+        </button>
       </div>
 
       <div
         v-if="filteredRecords.length"
-        class="hidden overflow-x-auto md:block"
+        class="hidden overflow-x-auto xl:block"
       >
-        <table class="app-table min-w-[860px] text-sm">
+        <table class="app-table min-w-[980px] text-sm">
           <thead>
             <tr>
-              <th>任务</th>
-              <th class="w-[110px]">
+              <th>任务</th><th class="w-[100px]">
                 成员
-              </th>
-              <th class="w-[110px]">
+              </th><th class="w-[110px]">
                 日期
-              </th>
-              <th class="w-[90px]">
+              </th><th class="w-[80px]">
                 工时
-              </th>
-              <th>工作说明</th>
-              <th class="w-[116px]">
+              </th><th>工作说明</th><th class="w-[130px]">
+                计入情况
+              </th><th class="w-[110px]">
                 状态
-              </th>
-              <th class="w-[92px]">
+              </th><th class="w-[150px]">
                 操作
               </th>
             </tr>
@@ -216,23 +347,52 @@ function submitHours(taskId: number) {
             >
               <td class="font-medium text-[color:var(--text-primary)]">
                 {{ taskName(record) }}
+              </td><td>{{ record.userName }}</td><td>{{ record.workDate }}</td><td>{{ record.hours }} h</td>
+              <td class="max-w-[300px]">
+                <p class="truncate">
+                  {{ record.description || '暂未填写' }}
+                </p><p
+                  v-if="record.editedBy"
+                  class="mt-1 text-xs text-amber-700 dark:text-amber-200"
+                >
+                  {{ record.editedBy }} 紧急代改：{{ record.editReason }}
+                </p>
               </td>
-              <td>{{ record.userName }}</td>
-              <td>{{ record.workDate }}</td>
-              <td>{{ record.hours }} h</td>
-              <td class="max-w-[320px] truncate">
-                {{ record.reviewComment || '暂未填写' }}
+              <td>
+                <span
+                  v-if="record.editedBy"
+                  class="text-xs"
+                >本人 {{ record.creditedHours ?? record.hours / 2 }}h / 代改人 {{ record.editorCreditedHours ?? record.hours / 2 }}h</span><span v-else>{{ record.creditedHours ?? record.hours }} h</span>
               </td>
               <td><StatusChip :label="record.reviewStatus" /></td>
               <td>
-                <button
-                  type="button"
-                  class="btn-secondary h-8 rounded-md px-3 text-xs"
-                  :disabled="!store.roleCapabilities.canReviewWorkHours || record.reviewStatus !== '待审核'"
-                  @click="openReview(record)"
-                >
-                  审核
-                </button>
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    v-if="record.reviewStatus === '已驳回' && record.userName === store.currentUser?.name"
+                    type="button"
+                    class="btn-secondary h-8 rounded-md px-3 text-xs"
+                    @click="prepareRefill(record)"
+                  >
+                    重填
+                  </button>
+                  <button
+                    v-if="record.userName === store.currentUser?.name && record.reviewStatus !== '待审核'"
+                    type="button"
+                    class="btn-secondary h-8 rounded-md px-3 text-xs"
+                    :disabled="Boolean(pendingAppealFor(record.id))"
+                    @click="openAppeal(record)"
+                  >
+                    {{ pendingAppealFor(record.id) ? '申诉中' : '申诉' }}
+                  </button>
+                  <button
+                    v-if="canReviewRecord(record)"
+                    type="button"
+                    class="btn-secondary h-8 rounded-md px-3 text-xs"
+                    @click="openReview(record)"
+                  >
+                    审核
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -241,7 +401,7 @@ function submitHours(taskId: number) {
 
       <div
         v-if="filteredRecords.length"
-        class="grid gap-2 p-3 md:hidden"
+        class="grid gap-2 p-3 xl:hidden"
       >
         <article
           v-for="record in filteredRecords"
@@ -250,29 +410,53 @@ function submitHours(taskId: number) {
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <p class="truncate text-sm font-medium text-[color:var(--text-primary)]">
+              <p class="truncate text-sm font-medium">
                 {{ taskName(record) }}
+              </p><p class="app-text-muted mt-1 text-xs">
+                {{ record.userName }} · {{ record.workDate }} · {{ record.hours }}h
               </p>
-              <p class="app-text-muted mt-1 text-xs">
-                {{ record.userName }} · {{ record.workDate }} · {{ record.hours }} h
-              </p>
-            </div>
-            <StatusChip :label="record.reviewStatus" />
+            </div><StatusChip :label="record.reviewStatus" />
           </div>
-          <p class="app-text-muted mt-2 text-xs">
-            {{ record.reviewComment || '暂未填写工作说明' }}
+          <p class="app-text-muted mt-2 text-xs leading-5">
+            {{ record.description || '暂未填写工作说明' }}
           </p>
-          <button
-            type="button"
-            class="btn-secondary mt-3 h-8 w-full rounded-md text-xs"
-            :disabled="!store.roleCapabilities.canReviewWorkHours || record.reviewStatus !== '待审核'"
-            @click="openReview(record)"
+          <div
+            v-if="record.editedBy"
+            class="mt-2 rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
           >
-            审核记录
-          </button>
+            <p>{{ record.editedBy }} 紧急代改：{{ record.editReason }}</p><p class="mt-1">
+              本人 {{ record.creditedHours ?? record.hours / 2 }}h，代改人 {{ record.editorCreditedHours ?? record.hours / 2 }}h
+            </p>
+          </div>
+          <div class="mt-3 grid gap-2 sm:grid-cols-2">
+            <button
+              v-if="record.reviewStatus === '已驳回' && record.userName === store.currentUser?.name"
+              type="button"
+              class="btn-secondary h-9 w-full rounded-md text-xs"
+              @click="prepareRefill(record)"
+            >
+              修改并重新提交
+            </button>
+            <button
+              v-if="record.userName === store.currentUser?.name && record.reviewStatus !== '待审核'"
+              type="button"
+              class="btn-secondary h-9 w-full rounded-md text-xs"
+              :disabled="Boolean(pendingAppealFor(record.id))"
+              @click="openAppeal(record)"
+            >
+              {{ pendingAppealFor(record.id) ? '申诉处理中' : '提交申诉' }}
+            </button>
+            <button
+              v-if="canReviewRecord(record)"
+              type="button"
+              class="btn-secondary h-9 w-full rounded-md text-xs"
+              @click="openReview(record)"
+            >
+              审核记录
+            </button>
+          </div>
         </article>
       </div>
-
       <div
         v-if="!filteredRecords.length"
         class="px-4 py-12 text-center text-sm text-[color:var(--text-secondary)]"
@@ -281,70 +465,254 @@ function submitHours(taskId: number) {
       </div>
     </section>
 
-    <section class="app-panel overflow-hidden">
+    <section
+      v-if="store.visibleWorkHourAppeals.length"
+      class="app-panel overflow-hidden"
+    >
       <header class="flex items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-4 py-3">
         <div>
-          <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
-            待填报任务
+          <h2 class="text-sm font-semibold">
+            工时申诉
           </h2>
           <p class="app-text-muted mt-0.5 text-xs">
-            成果确认后在这里登记实际投入时长。
+            本人可申请修订已审核工时；辅导员、主席或部长审批。
           </p>
         </div>
-        <span class="app-tag rounded-md px-2 py-1 text-xs">{{ pendingHourTasks.length }} 项</span>
+        <span class="app-tag rounded-md px-2 py-1 text-xs">{{ store.visibleWorkHourAppeals.filter((item) => item.status === '待处理').length }} 待处理</span>
       </header>
-
-      <div
-        v-if="pendingHourTasks.length"
-        class="grid divide-y divide-[color:var(--border-soft)] xl:grid-cols-2 xl:divide-y-0"
-      >
+      <div class="grid gap-2 p-3 lg:grid-cols-2">
         <article
-          v-for="task in pendingHourTasks"
-          :key="task.id"
-          class="border-b border-[color:var(--border-soft)] p-4 xl:border-r"
+          v-for="appeal in store.visibleWorkHourAppeals"
+          :key="appeal.id"
+          class="rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-3"
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <h3 class="truncate text-sm font-medium text-[color:var(--text-primary)]">
-                {{ task.taskName }}
-              </h3>
+              <strong class="text-sm">{{ appeal.applicantName }} · 申请 {{ appeal.requestedHours }}h</strong>
               <p class="app-text-muted mt-1 text-xs">
-                {{ task.groupName }} · 截止 {{ task.deadline }}
+                {{ appeal.reason }}
               </p>
             </div>
-            <StatusChip :label="task.status" />
+            <StatusChip :label="appeal.status" />
           </div>
-          <div class="mt-3 grid gap-2 sm:grid-cols-[110px_minmax(0,1fr)_auto]">
+          <p
+            v-if="appeal.reviewComment"
+            class="app-text-muted mt-2 text-xs"
+          >
+            {{ appeal.reviewedBy || '审批人' }}：{{ appeal.reviewComment }}
+          </p>
+          <button
+            v-if="canReviewAppeal(appeal.id)"
+            type="button"
+            class="btn-primary mt-3 h-9 w-full rounded-md text-xs"
+            @click="openAppealReview(appeal.id)"
+          >
+            审批申诉
+          </button>
+        </article>
+      </div>
+    </section>
+
+    <section class="app-panel overflow-hidden">
+      <header class="flex items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-4 py-3">
+        <div>
+          <h2 class="text-sm font-semibold">
+            按日期填报工时
+          </h2><p class="app-text-muted mt-0.5 text-xs">
+            同一任务可分多天提交，每条记录单独审核。
+          </p>
+        </div><span class="app-tag rounded-md px-2 py-1 text-xs">{{ pendingHourTasks.length }} 项</span>
+      </header>
+      <div
+        v-if="pendingHourTasks.length"
+        class="grid gap-3 p-3 xl:grid-cols-2"
+      >
+        <article
+          v-for="task in pendingHourTasks"
+          :id="`workhour-task-${task.id}`"
+          :key="task.id"
+          class="rounded-lg border border-[color:var(--border-soft)] p-3 sm:p-4"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <h3 class="truncate text-sm font-medium">
+                {{ task.taskName }}
+              </h3><p class="app-text-muted mt-1 text-xs">
+                {{ task.groupName }} · 截止 {{ task.deadline }}
+              </p>
+            </div><StatusChip :label="task.status" />
+          </div>
+          <div class="mt-3 grid gap-2 sm:grid-cols-[140px_100px_minmax(0,1fr)]">
             <input
-              v-model="hourDrafts[task.id]"
-              class="app-input h-9 px-3 text-sm"
-              placeholder="工时"
-              :disabled="!store.roleCapabilities.canSubmitWorkHours"
+              v-model="draftFor(task.id).workDate"
+              type="date"
+              class="app-input h-9 min-w-0 px-2 text-sm"
+              :disabled="busy"
             >
             <input
-              v-model="hourCommentDrafts[task.id]"
-              class="app-input h-9 px-3 text-sm"
+              v-model="draftFor(task.id).hours"
+              inputmode="decimal"
+              class="app-input h-9 min-w-0 px-3 text-sm"
+              placeholder="小时"
+              :disabled="busy"
+            >
+            <input
+              v-model="draftFor(task.id).description"
+              class="app-input h-9 min-w-0 px-3 text-sm"
               placeholder="工作说明"
-              :disabled="!store.roleCapabilities.canSubmitWorkHours"
+              :disabled="busy"
             >
-            <button
-              type="button"
-              class="btn-primary h-9 rounded-md px-4 text-sm"
-              :disabled="!store.roleCapabilities.canSubmitWorkHours"
-              @click="submitHours(task.id)"
-            >
-              提交
-            </button>
           </div>
+          <p
+            v-if="refillRecordId && store.workHourItems.find((item) => item.id === refillRecordId)?.taskId === task.id"
+            class="mt-2 text-xs text-amber-700 dark:text-amber-200"
+          >
+            正在修改被退回的记录；保持原日期即可重新提交同日工时。
+          </p>
+          <button
+            type="button"
+            class="btn-primary mt-2 h-9 w-full rounded-md text-sm"
+            :disabled="busy"
+            @click="submitHours(task.id)"
+          >
+            提交本次工时
+          </button>
         </article>
       </div>
       <div
         v-else
         class="px-4 py-10 text-center text-sm text-[color:var(--text-secondary)]"
       >
-        当前没有待填报工时的任务。
+        当前没有进入工时填报阶段的任务。
       </div>
     </section>
+
+    <div
+      v-if="appealRecord || reviewingAppeal"
+      class="fixed inset-0 z-[72] flex items-end justify-center bg-slate-950/45 sm:items-center sm:px-4"
+      @click.self="closeAppeal"
+    >
+      <form
+        v-if="appealRecord"
+        class="app-panel w-full max-w-lg rounded-t-xl sm:rounded-lg"
+        @submit.prevent="submitAppeal"
+      >
+        <header class="flex items-start justify-between border-b border-[color:var(--border-soft)] px-5 py-4">
+          <div>
+            <h2 class="font-semibold">
+              提交工时申诉
+            </h2><p class="app-text-muted mt-1 text-xs">
+              {{ taskName(appealRecord) }} · 原记录 {{ appealRecord.hours }}h
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn-secondary h-8 w-8 rounded-md"
+            aria-label="关闭"
+            @click="closeAppeal"
+          >
+            <X class="mx-auto h-4 w-4" />
+          </button>
+        </header>
+        <div class="grid gap-4 p-5">
+          <label><span class="app-text-muted mb-1.5 block text-xs">申请修订为（小时）</span><input
+            v-model="appealRequestedHours"
+            inputmode="decimal"
+            class="app-input h-10 w-full px-3 text-sm"
+          ></label>
+          <label><span class="app-text-muted mb-1.5 block text-xs">申诉原因</span><textarea
+            v-model="appealReason"
+            class="app-input min-h-24 w-full px-3 py-2.5 text-sm"
+          /></label>
+          <p
+            v-if="errorMessage"
+            class="text-sm text-red-600 dark:text-red-300"
+          >
+            {{ errorMessage }}
+          </p>
+        </div>
+        <footer class="flex justify-end gap-2 border-t border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-5 py-3">
+          <button
+            type="button"
+            class="btn-secondary h-9 rounded-md px-4 text-sm"
+            :disabled="busy"
+            @click="closeAppeal"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            class="btn-primary h-9 rounded-md px-5 text-sm"
+            :disabled="busy"
+          >
+            提交申诉
+          </button>
+        </footer>
+      </form>
+      <form
+        v-else-if="reviewingAppeal"
+        class="app-panel w-full max-w-lg rounded-t-xl sm:rounded-lg"
+        @submit.prevent="submitAppealReview('已通过')"
+      >
+        <header class="flex items-start justify-between border-b border-[color:var(--border-soft)] px-5 py-4">
+          <div>
+            <h2 class="font-semibold">
+              审批工时申诉
+            </h2><p class="app-text-muted mt-1 text-xs">
+              {{ reviewingAppeal.applicantName }} · 申请 {{ reviewingAppeal.requestedHours }}h
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn-secondary h-8 w-8 rounded-md"
+            aria-label="关闭"
+            @click="closeAppeal"
+          >
+            <X class="mx-auto h-4 w-4" />
+          </button>
+        </header>
+        <div class="grid gap-4 p-5">
+          <p class="rounded-lg bg-[color:var(--surface-secondary)] p-3 text-sm">
+            {{ reviewingAppeal.reason }}
+          </p>
+          <label><span class="app-text-muted mb-1.5 block text-xs">审批意见</span><textarea
+            v-model="appealReviewComment"
+            class="app-input min-h-24 w-full px-3 py-2.5 text-sm"
+          /></label>
+          <p
+            v-if="errorMessage"
+            class="text-sm text-red-600 dark:text-red-300"
+          >
+            {{ errorMessage }}
+          </p>
+        </div>
+        <footer class="grid grid-cols-3 gap-2 border-t border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-5 py-3">
+          <button
+            type="button"
+            class="btn-secondary h-9 rounded-md text-sm"
+            :disabled="busy"
+            @click="closeAppeal"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn-danger h-9 rounded-md text-sm"
+            :disabled="busy"
+            @click="submitAppealReview('已驳回')"
+          >
+            驳回
+          </button>
+          <button
+            type="submit"
+            class="btn-success h-9 rounded-md text-sm"
+            :disabled="busy"
+          >
+            通过
+          </button>
+        </footer>
+      </form>
+    </div>
 
     <div
       v-if="reviewingRecord"
@@ -352,19 +720,17 @@ function submitHours(taskId: number) {
       @click.self="closeReview"
     >
       <form
-        class="app-panel w-full max-w-lg overflow-hidden rounded-t-xl sm:rounded-lg"
+        class="app-panel max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-xl sm:rounded-lg"
         @submit.prevent="submitReview('已通过')"
       >
         <header class="flex items-start justify-between border-b border-[color:var(--border-soft)] px-5 py-4">
           <div>
-            <h2 class="text-base font-semibold text-[color:var(--text-primary)]">
+            <h2 class="text-base font-semibold">
               审核工时
-            </h2>
-            <p class="app-text-muted mt-1 text-xs">
+            </h2><p class="app-text-muted mt-1 text-xs">
               {{ taskName(reviewingRecord) }} · {{ reviewingRecord.userName }}
             </p>
-          </div>
-          <button
+          </div><button
             type="button"
             class="btn-secondary h-8 w-8 rounded-md"
             aria-label="关闭"
@@ -374,42 +740,70 @@ function submitHours(taskId: number) {
           </button>
         </header>
         <div class="grid gap-4 p-5">
-          <label>
-            <span class="app-text-muted mb-1.5 block text-xs">确认工时</span>
-            <div class="relative">
-              <Clock3 class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-              <input
-                v-model="reviewHours"
-                class="app-input h-10 w-full pr-3 pl-9 text-sm"
-              >
-            </div>
-          </label>
-          <label>
-            <span class="app-text-muted mb-1.5 block text-xs">审核说明</span>
-            <textarea
-              v-model="reviewComment"
-              class="app-input min-h-24 w-full resize-y px-3 py-2.5 text-sm"
-            />
-          </label>
+          <div class="rounded-lg bg-[color:var(--surface-secondary)] p-3 text-sm">
+            <div class="flex items-center gap-2">
+              <Clock3 class="h-4 w-4 text-[color:var(--accent)]" /><strong>{{ reviewingRecord.workDate }} · {{ reviewingRecord.hours }} 小时</strong>
+            </div><p class="app-text-muted mt-2 text-xs leading-5">
+              {{ reviewingRecord.description }}
+            </p>
+          </div>
+          <label><span class="app-text-muted mb-1.5 block text-xs">审核意见（必填）</span><textarea
+            v-model="reviewComment"
+            class="app-input min-h-20 w-full resize-y px-3 py-2.5 text-sm"
+          /></label>
+          <label
+            v-if="canEmergencyEdit"
+            class="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"
+          ><input
+            v-model="emergencyEdit"
+            type="checkbox"
+            class="mt-0.5 size-4"
+          ><span><strong class="block font-medium">负责人无暇修改，启用紧急代改</strong><span class="mt-1 block text-xs opacity-80">必须填写原因；通过后本人和代改审核人各计 50% 工作量。</span></span></label>
+          <div
+            v-if="emergencyEdit"
+            class="grid gap-3 rounded-lg border border-amber-200 p-3 dark:border-amber-900/60"
+          >
+            <label><span class="app-text-muted mb-1 block text-xs">代改后工时</span><input
+              v-model="emergencyHours"
+              inputmode="decimal"
+              class="app-input h-9 w-full px-3 text-sm"
+            ></label>
+            <label><span class="app-text-muted mb-1 block text-xs">代改后工作说明</span><textarea
+              v-model="emergencyDescription"
+              class="app-input min-h-20 w-full px-3 py-2 text-sm"
+            /></label>
+            <label><span class="app-text-muted mb-1 block text-xs">紧急代改原因</span><textarea
+              v-model="emergencyReason"
+              class="app-input min-h-20 w-full px-3 py-2 text-sm"
+            /></label>
+          </div>
+          <p
+            v-if="errorMessage"
+            class="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-200"
+            role="alert"
+          >
+            {{ errorMessage }}
+          </p>
         </div>
-        <footer class="flex justify-end gap-2 border-t border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-5 py-3">
+        <footer class="grid grid-cols-3 gap-2 border-t border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-5 py-3">
           <button
             type="button"
-            class="btn-secondary rounded-md px-4 py-2 text-sm"
+            class="btn-secondary rounded-md px-3 py-2 text-sm"
+            :disabled="busy"
             @click="closeReview"
           >
             取消
-          </button>
-          <button
+          </button><button
             type="button"
-            class="btn-danger rounded-md px-4 py-2 text-sm"
+            class="btn-danger rounded-md px-3 py-2 text-sm"
+            :disabled="busy"
             @click="submitReview('已驳回')"
           >
-            驳回
-          </button>
-          <button
+            退回
+          </button><button
             type="submit"
-            class="btn-primary rounded-md px-4 py-2 text-sm"
+            class="btn-primary rounded-md px-3 py-2 text-sm"
+            :disabled="busy"
           >
             通过
           </button>

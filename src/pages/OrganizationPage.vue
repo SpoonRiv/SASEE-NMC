@@ -3,20 +3,20 @@ import { Search, ShieldCheck, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useAppStore } from '@/stores/app'
-import type { MenuPermissionCode, User } from '@/types/domain'
+import type { MenuPermissionCode, User, UserRole } from '@/types/domain'
 
 const store = useAppStore()
 
 const keyword = ref('')
-const roleFilter = ref<'' | User['role']>('')
-const organizationFilter = ref('')
+const roleFilter = ref<'' | UserRole>('')
+const workGroupFilter = ref('')
 const showPermissionDialog = ref(false)
-const selectedUser = ref<User | null>(null)
+const selectedRole = ref<UserRole | null>(null)
 const permissionDraft = ref<MenuPermissionCode[]>([])
 const permissionError = ref('')
 const submitting = ref(false)
 
-const roleOptions: Array<{ value: User['role']; label: string }> = [
+const roleOptions: Array<{ value: UserRole; label: string }> = [
   { value: 'COUNSELOR', label: '辅导员' },
   { value: 'MINISTER', label: '主席 / 部长' },
   { value: 'LEADER', label: '组长' },
@@ -24,14 +24,17 @@ const roleOptions: Array<{ value: User['role']; label: string }> = [
 ]
 
 const canConfigurePermissions = computed(() => store.currentUser?.role === 'COUNSELOR')
-const organizationOptions = computed(() =>
-  [...new Set(store.users.map((user) => user.organization).filter(Boolean))].sort((left, right) =>
-    left.localeCompare(right, 'zh-CN'),
-  ),
+const workGroupOptions = computed(() =>
+  store.workGroups.map((group) => group.name).sort((left, right) => left.localeCompare(right, 'zh-CN')),
 )
 const calendarPermissionCode = computed<MenuPermissionCode | null>(
-  () =>
-    store.menuPermissionOptions.find((option) => option.label === '宣传日历')?.code ?? null,
+  () => store.menuPermissionOptions.find((option) => option.label === '宣传日历')?.code ?? null,
+)
+const selectedRoleOption = computed(
+  () => roleOptions.find((option) => option.value === selectedRole.value) ?? null,
+)
+const selectedRoleMemberCount = computed(
+  () => store.users.filter((user) => user.role === selectedRole.value).length,
 )
 const filteredUsers = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase()
@@ -40,7 +43,7 @@ const filteredUsers = computed(() => {
     if (roleFilter.value && user.role !== roleFilter.value) {
       return false
     }
-    if (organizationFilter.value && user.organization !== organizationFilter.value) {
+    if (workGroupFilter.value && !store.getJoinedGroups(user).includes(workGroupFilter.value)) {
       return false
     }
     if (!query) {
@@ -51,10 +54,11 @@ const filteredUsers = computed(() => {
       user.name,
       user.studentNo,
       user.loginName,
+      user.identityTag,
       user.postName,
-      user.organization,
       ...store.getJoinedGroups(user),
     ]
+      .filter(Boolean)
       .join(' ')
       .toLocaleLowerCase()
 
@@ -62,73 +66,87 @@ const filteredUsers = computed(() => {
   })
 })
 const activeFilterCount = computed(
-  () => Number(Boolean(keyword.value.trim())) + Number(Boolean(roleFilter.value)) + Number(Boolean(organizationFilter.value)),
+  () =>
+    Number(Boolean(keyword.value.trim())) +
+    Number(Boolean(roleFilter.value)) +
+    Number(Boolean(workGroupFilter.value)),
 )
-const studentCount = computed(() => store.users.filter((user) => user.role !== 'COUNSELOR').length)
 
-function roleText(role: User['role']) {
+function roleText(role: UserRole) {
   return roleOptions.find((option) => option.value === role)?.label ?? '成员'
 }
 
-function groupRelationText(user: User) {
-  if (user.role === 'COUNSELOR' || user.role === 'MINISTER') {
-    return '组织级岗位'
-  }
-  return store.getJoinedGroups(user).join('、') || '未加入工作组'
+function identityText(user: User) {
+  return user.identityTag?.trim() || roleText(user.role)
 }
 
-function effectivePermissionCodes(user: User) {
-  const codes = [...(user.menuPermissions ?? [])]
-  const requiredCode = calendarPermissionCode.value
-
-  if (requiredCode && !codes.includes(requiredCode)) {
-    codes.unshift(requiredCode)
-  }
-  return codes
+function workGroupText(user: User) {
+  return store.getJoinedGroups(user).join('、') || '—'
 }
 
-function permissionLabels(user: User) {
-  const codes = new Set(effectivePermissionCodes(user))
+function memberCountForRole(role: UserRole) {
+  return store.users.filter((user) => user.role === role).length
+}
+
+function effectivePermissionCodes(role: UserRole) {
+  const configured =
+    store.rolePermissions.find((item) => item.role === role)?.menuPermissions ?? []
+  const codes = new Set<MenuPermissionCode>(configured)
+  if (calendarPermissionCode.value) {
+    codes.add(calendarPermissionCode.value)
+  }
+  if (role === 'MINISTER') {
+    codes.add('PUBLISH_TASK')
+  }
+  return store.menuPermissionOptions
+    .filter((option) => codes.has(option.code))
+    .map((option) => option.code)
+}
+
+function permissionLabels(role: UserRole) {
+  const codes = new Set(effectivePermissionCodes(role))
   return store.menuPermissionOptions
     .filter((option) => codes.has(option.code))
     .map((option) => option.label)
 }
 
-function pendingTaskCount(user: User) {
-  return store.getUserPendingTasks(user).length
+function isRequiredPermission(code: MenuPermissionCode) {
+  return code === calendarPermissionCode.value || (selectedRole.value === 'MINISTER' && code === 'PUBLISH_TASK')
 }
 
-function canEditUser(user: User) {
-  return canConfigurePermissions.value && user.role !== 'COUNSELOR'
+function canEditRole(role: UserRole) {
+  return canConfigurePermissions.value && role !== 'COUNSELOR'
 }
 
-function actionLabel(user: User) {
-  if (user.role === 'COUNSELOR') {
-    return '不可配置'
+function roleActionLabel(role: UserRole) {
+  if (role === 'COUNSELOR') {
+    return '系统固定'
   }
   return canConfigurePermissions.value ? '配置权限' : '只读'
 }
 
-function actionHelp(user: User) {
-  if (user.role === 'COUNSELOR') {
-    return '辅导员账号不能在此修改'
+function roleActionHelp(role: UserRole) {
+  if (role === 'COUNSELOR') {
+    return '辅导员权限为系统固定配置'
   }
-  return canConfigurePermissions.value ? '配置该学生可见的菜单' : '仅辅导员可以配置菜单权限'
+  return canConfigurePermissions.value
+    ? `统一配置“${roleText(role)}”身份的菜单权限`
+    : '仅辅导员可以配置身份权限'
 }
 
 function clearFilters() {
   keyword.value = ''
   roleFilter.value = ''
-  organizationFilter.value = ''
+  workGroupFilter.value = ''
 }
 
-function openPermissionEditor(user: User) {
-  if (!canEditUser(user)) {
+function openPermissionEditor(role: UserRole) {
+  if (!canEditRole(role)) {
     return
   }
 
-  selectedUser.value = user
-  permissionDraft.value = effectivePermissionCodes(user)
+  selectedRole.value = role
+  permissionDraft.value = effectivePermissionCodes(role)
   permissionError.value = ''
   showPermissionDialog.value = true
 }
@@ -138,20 +156,23 @@ function closePermissionEditor() {
     return
   }
   showPermissionDialog.value = false
-  selectedUser.value = null
+  selectedRole.value = null
   permissionDraft.value = []
   permissionError.value = ''
 }
 
 async function savePermissions() {
-  const user = selectedUser.value
-  if (!user || !canEditUser(user)) {
+  const role = selectedRole.value
+  if (!role || !canEditRole(role)) {
     return
   }
 
   const selectedCodes = new Set(permissionDraft.value)
   if (calendarPermissionCode.value) {
     selectedCodes.add(calendarPermissionCode.value)
+  }
+  if (role === 'MINISTER') {
+    selectedCodes.add('PUBLISH_TASK')
   }
 
   const orderedCodes = store.menuPermissionOptions
@@ -161,7 +182,7 @@ async function savePermissions() {
   submitting.value = true
   permissionError.value = ''
   try {
-    await store.updateUserMenuPermissions(user.id, orderedCodes)
+    await store.updateRoleMenuPermissions(role, orderedCodes)
   } catch (error) {
     permissionError.value = error instanceof Error ? error.message : '保存失败，请稍后重试。'
     return
@@ -181,16 +202,103 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
+  <div class="space-y-5">
     <PageHeader
       eyebrow="人员与访问控制"
       title="组织权限"
-      subtitle="统一查看成员归属和菜单权限；学生权限由辅导员集中维护。"
+      subtitle="按身份统一配置菜单权限，并查看成员岗位与工作组。"
     />
 
-    <section class="app-panel overflow-hidden rounded-xl">
-      <div class="border-b border-[color:var(--border-soft)] p-4 sm:p-5">
-        <div class="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_180px_220px_auto] xl:items-end">
+    <section class="app-panel overflow-hidden">
+      <header class="flex flex-col gap-2 border-b border-[color:var(--border-soft)] px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-5">
+        <div>
+          <h2 class="font-semibold text-[color:var(--text-primary)]">
+            身份权限
+          </h2>
+          <p class="mt-1 text-sm text-[color:var(--text-secondary)]">
+            同一身份的所有成员共享一套菜单权限。
+          </p>
+        </div>
+        <p class="text-xs text-[color:var(--text-tertiary)]">
+          宣传日历为固定菜单；主席 / 部长保留任务发布流程入口，用于创建草稿。
+        </p>
+      </header>
+
+      <div class="hidden grid-cols-[150px_90px_minmax(0,1fr)_104px] gap-4 border-b border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-5 py-3 text-xs font-medium text-[color:var(--text-secondary)] md:grid">
+        <span>身份</span>
+        <span>成员</span>
+        <span>菜单权限</span>
+        <span class="text-right">操作</span>
+      </div>
+
+      <div class="divide-y divide-[color:var(--border-soft)]">
+        <article
+          v-for="option in roleOptions"
+          :key="option.value"
+          class="grid gap-3 px-4 py-4 md:grid-cols-[150px_90px_minmax(0,1fr)_104px] md:items-center md:gap-4 md:px-5"
+        >
+          <div class="flex items-center justify-between gap-3 md:block">
+            <span class="inline-flex rounded-md bg-[color:var(--accent-soft)] px-2 py-1 text-xs font-medium text-[color:var(--accent)]">
+              {{ option.label }}
+            </span>
+            <span class="text-xs text-[color:var(--text-tertiary)] md:hidden">
+              {{ memberCountForRole(option.value) }} 人
+            </span>
+          </div>
+
+          <span class="hidden text-sm text-[color:var(--text-secondary)] md:block">
+            {{ memberCountForRole(option.value) }} 人
+          </span>
+
+          <div class="flex min-w-0 flex-wrap gap-1.5">
+            <span
+              v-for="label in permissionLabels(option.value).slice(0, 5)"
+              :key="label"
+              class="rounded-md border border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] px-2 py-1 text-xs text-[color:var(--text-secondary)]"
+            >
+              {{ label }}
+            </span>
+            <span
+              v-if="permissionLabels(option.value).length > 5"
+              class="rounded-md px-1.5 py-1 text-xs text-[color:var(--text-tertiary)]"
+            >
+              +{{ permissionLabels(option.value).length - 5 }}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            class="btn-secondary h-9 w-full rounded-lg px-3 text-xs transition disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
+            :disabled="!canEditRole(option.value)"
+            :title="roleActionHelp(option.value)"
+            @click="openPermissionEditor(option.value)"
+          >
+            {{ roleActionLabel(option.value) }}
+          </button>
+        </article>
+      </div>
+    </section>
+
+    <section class="app-panel overflow-hidden">
+      <header class="border-b border-[color:var(--border-soft)] px-4 py-4 sm:px-5">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h2 class="font-semibold text-[color:var(--text-primary)]">
+              成员与岗位
+            </h2>
+            <p class="mt-1 text-sm text-[color:var(--text-secondary)]">
+              当前共 {{ store.users.length }} 名成员
+            </p>
+          </div>
+          <span
+            v-if="activeFilterCount"
+            class="text-xs text-[color:var(--text-tertiary)]"
+          >
+            筛选结果 {{ filteredUsers.length }} 人
+          </span>
+        </div>
+
+        <div class="mt-4 grid gap-3 xl:grid-cols-[minmax(280px,1fr)_180px_220px_auto] xl:items-end">
           <label class="block">
             <span class="mb-1.5 block text-xs font-medium text-[color:var(--text-secondary)]">
               搜索成员
@@ -204,7 +312,7 @@ onBeforeUnmount(() => {
                 v-model="keyword"
                 type="search"
                 class="app-input h-10 w-full rounded-lg pl-10 pr-3 text-sm"
-                placeholder="姓名、账号、岗位或工作组"
+                placeholder="姓名、账号、身份、岗位或工作组"
               >
             </span>
           </label>
@@ -232,75 +340,60 @@ onBeforeUnmount(() => {
 
           <label class="block">
             <span class="mb-1.5 block text-xs font-medium text-[color:var(--text-secondary)]">
-              组织
+              工作组
             </span>
             <select
-              v-model="organizationFilter"
+              v-model="workGroupFilter"
               class="app-input h-10 w-full rounded-lg px-3 text-sm"
             >
               <option value="">
-                全部组织
+                全部工作组
               </option>
               <option
-                v-for="organization in organizationOptions"
-                :key="organization"
-                :value="organization"
+                v-for="groupName in workGroupOptions"
+                :key="groupName"
+                :value="groupName"
               >
-                {{ organization }}
+                {{ groupName }}
               </option>
             </select>
           </label>
 
-          <div class="flex h-10 items-center justify-between gap-3 xl:justify-end">
-            <p class="whitespace-nowrap text-sm text-[color:var(--text-secondary)]">
-              共 <strong class="font-semibold text-[color:var(--text-primary)]">{{ store.users.length }}</strong> 人
-              <span class="mx-1 text-[color:var(--border-strong)]">·</span>
-              学生 {{ studentCount }} 人
-            </p>
-            <button
-              v-if="activeFilterCount"
-              type="button"
-              class="btn-secondary h-9 whitespace-nowrap rounded-lg px-3 text-xs"
-              @click="clearFilters"
-            >
-              清除筛选
-            </button>
-          </div>
+          <button
+            v-if="activeFilterCount"
+            type="button"
+            class="btn-secondary h-10 whitespace-nowrap rounded-lg px-4 text-xs"
+            @click="clearFilters"
+          >
+            清除筛选
+          </button>
+          <span
+            v-else
+            class="hidden xl:block"
+          />
         </div>
-
-        <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[color:var(--text-secondary)]">
-          <span>当前显示 {{ filteredUsers.length }} 人</span>
-          <span v-if="canConfigurePermissions">宣传日历为所有学生的固定菜单，不可取消。</span>
-          <span v-else>当前为只读视图，权限配置由辅导员维护。</span>
-        </div>
-      </div>
+      </header>
 
       <div
         v-if="filteredUsers.length"
         class="hidden lg:block"
       >
         <div class="app-table-wrap rounded-none border-0">
-          <table class="app-table min-w-[940px] text-sm">
+          <table class="app-table min-w-[760px] text-sm">
             <thead>
               <tr>
                 <th class="w-[120px]">
                   姓名
                 </th>
-                <th class="w-[120px]">
+                <th class="w-[140px]">
                   账号
                 </th>
-                <th class="w-[150px]">
-                  身份 / 岗位
+                <th class="w-[120px]">
+                  身份
                 </th>
+                <th>岗位</th>
                 <th class="w-[160px]">
-                  组织 / 工作组
-                </th>
-                <th>菜单权限</th>
-                <th class="w-[64px] text-center">
-                  待办
-                </th>
-                <th class="w-[100px] text-right">
-                  操作
+                  工作组
                 </th>
               </tr>
             </thead>
@@ -308,22 +401,11 @@ onBeforeUnmount(() => {
               <tr
                 v-for="user in filteredUsers"
                 :key="user.id"
-                class="transition-colors hover:bg-[color:var(--surface-primary)]"
               >
                 <td>
-                  <div class="flex items-center gap-3">
-                    <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">
-                      {{ user.name.slice(-2) }}
-                    </span>
-                    <div class="min-w-0">
-                      <p class="truncate font-medium text-[color:var(--text-primary)]">
-                        {{ user.name }}
-                      </p>
-                      <p class="mt-0.5 text-xs text-[color:var(--text-tertiary)]">
-                        ID {{ user.id }}
-                      </p>
-                    </div>
-                  </div>
+                  <p class="font-medium text-[color:var(--text-primary)]">
+                    {{ user.name }}
+                  </p>
                 </td>
                 <td>
                   <p class="font-medium text-[color:var(--text-primary)]">
@@ -338,61 +420,14 @@ onBeforeUnmount(() => {
                 </td>
                 <td>
                   <span class="inline-flex rounded-md bg-[color:var(--accent-soft)] px-2 py-1 text-xs font-medium text-[color:var(--accent)]">
-                    {{ roleText(user.role) }}
-                  </span>
-                  <p class="mt-1.5 leading-5 text-[color:var(--text-secondary)]">
-                    {{ user.postName }}
-                  </p>
-                </td>
-                <td>
-                  <p class="font-medium text-[color:var(--text-primary)]">
-                    {{ user.organization }}
-                  </p>
-                  <p class="mt-1 text-xs leading-5 text-[color:var(--text-secondary)]">
-                    {{ groupRelationText(user) }}
-                  </p>
-                </td>
-                <td>
-                  <div
-                    v-if="permissionLabels(user).length"
-                    class="flex max-w-[360px] flex-wrap gap-1.5"
-                  >
-                    <span
-                      v-for="label in permissionLabels(user).slice(0, 3)"
-                      :key="label"
-                      class="rounded-md border border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] px-2 py-1 text-xs text-[color:var(--text-secondary)]"
-                    >
-                      {{ label }}
-                    </span>
-                    <span
-                      v-if="permissionLabels(user).length > 3"
-                      class="rounded-md px-1.5 py-1 text-xs text-[color:var(--text-tertiary)]"
-                    >
-                      +{{ permissionLabels(user).length - 3 }}
-                    </span>
-                  </div>
-                  <span
-                    v-else
-                    class="text-xs text-[color:var(--text-tertiary)]"
-                  >
-                    未配置
+                    {{ identityText(user) }}
                   </span>
                 </td>
-                <td class="text-center">
-                  <span class="inline-flex min-w-8 items-center justify-center rounded-md bg-[color:var(--surface-primary)] px-2 py-1 font-medium text-[color:var(--text-primary)]">
-                    {{ pendingTaskCount(user) }}
-                  </span>
+                <td class="leading-5 text-[color:var(--text-secondary)]">
+                  {{ user.postName }}
                 </td>
-                <td class="text-right">
-                  <button
-                    type="button"
-                    class="btn-secondary h-9 rounded-lg px-3 text-xs transition disabled:cursor-not-allowed disabled:opacity-50"
-                    :disabled="!canEditUser(user)"
-                    :title="actionHelp(user)"
-                    @click="openPermissionEditor(user)"
-                  >
-                    {{ actionLabel(user) }}
-                  </button>
+                <td class="leading-5 text-[color:var(--text-secondary)]">
+                  {{ workGroupText(user) }}
                 </td>
               </tr>
             </tbody>
@@ -410,28 +445,23 @@ onBeforeUnmount(() => {
           class="rounded-xl border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-4"
         >
           <div class="flex items-start justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-3">
-              <span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">
-                {{ user.name.slice(-2) }}
-              </span>
-              <div class="min-w-0">
-                <h2 class="truncate font-medium text-[color:var(--text-primary)]">
-                  {{ user.name }}
-                </h2>
-                <p class="mt-0.5 text-xs text-[color:var(--text-secondary)]">
-                  {{ user.studentNo }}
-                </p>
-              </div>
+            <div class="min-w-0">
+              <h3 class="truncate font-medium text-[color:var(--text-primary)]">
+                {{ user.name }}
+              </h3>
+              <p class="mt-1 text-xs text-[color:var(--text-secondary)]">
+                {{ user.studentNo }}
+              </p>
             </div>
-            <span class="rounded-md bg-[color:var(--accent-soft)] px-2 py-1 text-xs font-medium text-[color:var(--accent)]">
-              {{ roleText(user.role) }}
+            <span class="shrink-0 rounded-md bg-[color:var(--accent-soft)] px-2 py-1 text-xs font-medium text-[color:var(--accent)]">
+              {{ identityText(user) }}
             </span>
           </div>
 
           <dl class="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             <div>
               <dt class="text-xs text-[color:var(--text-tertiary)]">
-                身份岗位
+                岗位
               </dt>
               <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
                 {{ user.postName }}
@@ -439,63 +469,13 @@ onBeforeUnmount(() => {
             </div>
             <div>
               <dt class="text-xs text-[color:var(--text-tertiary)]">
-                当前待办
-              </dt>
-              <dd class="mt-1 font-medium text-[color:var(--text-primary)]">
-                {{ pendingTaskCount(user) }} 项
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs text-[color:var(--text-tertiary)]">
-                所属组织
-              </dt>
-              <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
-                {{ user.organization }}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs text-[color:var(--text-tertiary)]">
                 工作组
               </dt>
               <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
-                {{ groupRelationText(user) }}
+                {{ workGroupText(user) }}
               </dd>
             </div>
           </dl>
-
-          <div class="mt-4 border-t border-[color:var(--border-soft)] pt-3">
-            <p class="text-xs text-[color:var(--text-tertiary)]">
-              菜单权限
-            </p>
-            <div
-              v-if="permissionLabels(user).length"
-              class="mt-2 flex flex-wrap gap-1.5"
-            >
-              <span
-                v-for="label in permissionLabels(user)"
-                :key="label"
-                class="rounded-md border border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] px-2 py-1 text-xs text-[color:var(--text-secondary)]"
-              >
-                {{ label }}
-              </span>
-            </div>
-            <p
-              v-else
-              class="mt-2 text-xs text-[color:var(--text-tertiary)]"
-            >
-              未配置
-            </p>
-          </div>
-
-          <button
-            type="button"
-            class="btn-secondary mt-4 h-10 w-full rounded-lg text-sm transition disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="!canEditUser(user)"
-            :title="actionHelp(user)"
-            @click="openPermissionEditor(user)"
-          >
-            {{ actionLabel(user) }}
-          </button>
         </article>
       </div>
 
@@ -525,15 +505,15 @@ onBeforeUnmount(() => {
 
     <Teleport to="body">
       <div
-        v-if="showPermissionDialog && selectedUser"
-        class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-[2px]"
+        v-if="showPermissionDialog && selectedRole && selectedRoleOption"
+        class="fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
         @click.self="closePermissionEditor"
       >
         <section
           role="dialog"
           aria-modal="true"
           aria-labelledby="permission-dialog-title"
-          class="app-panel flex max-h-[min(720px,calc(100vh-32px))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl"
+          class="app-panel flex max-h-[min(760px,calc(100vh-24px))] w-full max-w-2xl flex-col overflow-hidden rounded-b-none rounded-t-2xl sm:rounded-2xl"
         >
           <header class="flex items-start justify-between gap-4 border-b border-[color:var(--border-soft)] px-5 py-4">
             <div class="min-w-0">
@@ -546,11 +526,11 @@ onBeforeUnmount(() => {
                   id="permission-dialog-title"
                   class="truncate text-base font-semibold text-[color:var(--text-primary)]"
                 >
-                  配置菜单权限
+                  配置“{{ selectedRoleOption.label }}”权限
                 </h2>
               </div>
               <p class="mt-1.5 text-sm text-[color:var(--text-secondary)]">
-                {{ selectedUser.name }} · {{ selectedUser.studentNo }} · {{ selectedUser.postName }}
+                保存后，该身份下 {{ selectedRoleMemberCount }} 名成员统一生效。
               </p>
             </div>
             <button
@@ -570,7 +550,7 @@ onBeforeUnmount(() => {
           >
             <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               <div class="rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--accent-soft)] px-3.5 py-3 text-xs leading-5 text-[color:var(--text-secondary)]">
-                勾选后，该成员登录时会看到对应菜单。宣传日历是全员共享只读页面，始终保留。
+                勾选后，该身份的所有成员登录时都会看到对应菜单。标记为必选的菜单不能取消。
               </div>
 
               <fieldset class="mt-4">
@@ -582,20 +562,20 @@ onBeforeUnmount(() => {
                     v-for="option in store.menuPermissionOptions"
                     :key="option.code"
                     class="flex cursor-pointer gap-3 rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-3 transition hover:border-[color:var(--border-strong)]"
-                    :class="{ 'cursor-not-allowed opacity-75': option.code === calendarPermissionCode }"
+                    :class="{ 'cursor-not-allowed opacity-75': isRequiredPermission(option.code) }"
                   >
                     <input
                       v-model="permissionDraft"
                       type="checkbox"
                       :value="option.code"
-                      :disabled="option.code === calendarPermissionCode"
+                      :disabled="isRequiredPermission(option.code)"
                       class="mt-0.5 size-4 shrink-0 accent-[color:var(--accent)]"
                     >
                     <span class="min-w-0">
                       <span class="flex flex-wrap items-center gap-2 text-sm font-medium text-[color:var(--text-primary)]">
                         {{ option.label }}
                         <span
-                          v-if="option.code === calendarPermissionCode"
+                          v-if="isRequiredPermission(option.code)"
                           class="rounded bg-[color:var(--surface-primary)] px-1.5 py-0.5 text-[10px] font-normal text-[color:var(--accent)]"
                         >
                           必选
@@ -618,7 +598,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
 
-            <footer class="flex items-center justify-end gap-2 border-t border-[color:var(--border-soft)] px-5 py-4">
+            <footer class="safe-panel-bottom flex items-center justify-end gap-2 border-t border-[color:var(--border-soft)] px-5 py-4">
               <button
                 type="button"
                 class="btn-secondary h-10 rounded-lg px-4 text-sm"

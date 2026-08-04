@@ -11,6 +11,7 @@
     "clean": "node scripts/clean.mjs",
     "api:compile": "node scripts/compile-api.mjs",
     "api:start": "npm run api:compile && java -cp api/out org.sasee.nmc.MediaCenterApplication",
+    "api:smoke-v1": "node scripts/smoke-v1.mjs",
     "api:reset-test-db": "node scripts/reset-test-db.mjs",
     "lint": "eslint . --ext .ts,.vue",
     "lint:fix": "eslint . --ext .ts,.vue --fix"

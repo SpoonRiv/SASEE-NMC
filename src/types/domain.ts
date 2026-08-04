@@ -20,6 +20,25 @@ export type TaskStatus =
 
 export type WorkHourStatus = '待审核' | '已通过' | '已驳回'
 
+export type TaskPublicationStatus = '草稿' | '已发布'
+
+export type TaskReviewStage =
+  | '待提交'
+  | '部长初审'
+  | '组长初审'
+  | '主席部长复审'
+  | '已通过'
+  | '退回修改'
+
+export type ResultDecision = '通过' | '待定' | '不通过'
+
+export interface TaskParticipant {
+  userId: number
+  userName: string
+  division: string
+  isPrimary: boolean
+}
+
 export interface User {
   id: number
   loginName: string
@@ -56,10 +75,22 @@ export interface Activity {
   summary: string
 }
 
+export interface ActivityInput {
+  title: string
+  organization: string
+  columnName: string
+  status: string
+  plannedPublishTime: string
+  actualPublishTime?: string
+  ownerName: string
+  summary: string
+}
+
 export interface Task {
   id: number
   activityId: number
   taskName: string
+  description?: string
   taskType: string
   groupName: string
   assigneeName: string
@@ -70,6 +101,13 @@ export interface Task {
   priority: '高' | '中' | '低'
   archiveLink?: string
   archiveTitle?: string
+  publicationStatus?: TaskPublicationStatus
+  participants?: TaskParticipant[]
+  reviewStage?: TaskReviewStage
+  performanceWeight?: number
+  createdByName?: string
+  reopenReason?: string
+  updatedAt?: string
 }
 
 export interface CalendarEntry {
@@ -91,17 +129,22 @@ export interface PublishTaskInput {
   publishDate: string
   activityId: number
   taskName: string
+  description: string
   taskType: string
   groupName: string
   assigneeName: string
   reviewerName: string
   deadline: string
   priority: Task['priority']
+  needWorkHour: boolean
+  publicationStatus: TaskPublicationStatus
+  participants: TaskParticipant[]
+  performanceWeight: number
 }
 
 export interface PublishTaskResult {
   task: Task
-  calendarEntry: CalendarEntry
+  calendarEntry?: CalendarEntry
 }
 
 export interface Submission {
@@ -110,8 +153,35 @@ export interface Submission {
   submitterName: string
   type: string
   submittedAt: string
-  status: '待审核' | '已通过' | '打回修改'
+  status: string
   fileName: string
+  versionNo?: number
+  link?: string
+  reviewStage?: TaskReviewStage
+  decision?: ResultDecision
+  reviewComment?: string
+  reviewedBy?: string
+  counselorDecision?: '未操作' | '确认' | '待定' | '不通过'
+  counselorComment?: string
+  counselorReviewedBy?: string
+  counselorReviewedAt?: string
+  reviews?: SubmissionReview[]
+}
+
+export interface SubmissionReview {
+  id: number
+  stage: string
+  reviewerId: number
+  reviewerName: string
+  decision: string
+  comment: string
+  reviewedAt: string
+}
+
+export interface SubmitResultInput {
+  type: string
+  fileName: string
+  link?: string
 }
 
 export interface WorkHourRecord {
@@ -122,6 +192,38 @@ export interface WorkHourRecord {
   workDate: string
   reviewStatus: WorkHourStatus
   reviewComment?: string
+  description?: string
+  editedBy?: string
+  editReason?: string
+  creditedHours?: number
+  editorCreditedHours?: number
+}
+
+export interface WorkHourAppeal {
+  id: number
+  workHourId: number
+  taskId?: number
+  applicantId?: number
+  applicantName: string
+  originalHours?: number
+  requestedHours: number
+  reason: string
+  status: '待处理' | '已通过' | '已驳回'
+  reviewComment?: string
+  reviewedBy?: string
+  createdAt?: string
+  reviewedAt?: string
+}
+
+export interface Notification {
+  id: number
+  userId: number
+  taskId?: number
+  type: string
+  title: string
+  message: string
+  read: boolean
+  createdAt: string
 }
 
 export interface DashboardMetric {
@@ -135,11 +237,24 @@ export interface ReportItem {
   value: number
 }
 
+export interface PerformanceItem {
+  userId?: number
+  userName: string
+  effectiveHours: number
+  weightedPerformance: number
+  taskCount?: number
+}
+
 export interface RoleMatrixRow {
   role: string
   post: string
   scope: string
   actions: string
+}
+
+export interface RolePermission {
+  role: UserRole
+  menuPermissions: MenuPermissionCode[]
 }
 
 export interface OrganizationSummary {
@@ -153,7 +268,6 @@ export interface DashboardOverview {
   dashboardMetrics: DashboardMetric[]
   pendingTasks: Task[]
   pendingWorkHours: WorkHourRecord[]
-  submissions: Submission[]
   taskStatusBoard: ReportItem[]
   groupWorkload: ReportItem[]
 }
@@ -167,11 +281,22 @@ export interface OrganizationPayload {
   organizations: OrganizationSummary[]
   workGroups: WorkGroup[]
   roleMatrix: RoleMatrixRow[]
+  rolePermissions: RolePermission[]
 }
 
 export interface ReportsPayload {
   taskStatusBoard: ReportItem[]
   groupWorkload: ReportItem[]
+  businessMetrics: {
+    completionRate: number
+    overdueTasks: number
+    effectiveHours: number
+    resultPassRate: number
+    weightedPerformance?: number
+    pendingAppeals?: number
+    archiveRate: number
+  }
+  performanceItems: PerformanceItem[]
 }
 
 export interface BootstrapPayload {
@@ -182,11 +307,13 @@ export interface BootstrapPayload {
   tasks: Task[]
   submissions: Submission[]
   workHours: WorkHourRecord[]
+  workHourAppeals: WorkHourAppeal[]
   workGroups: WorkGroup[]
   workflowStates: WorkflowState[]
   dashboard: DashboardOverview
   organization: OrganizationPayload
   reports: ReportsPayload
+  notifications: Notification[]
 }
 
 export interface LoginResponse {

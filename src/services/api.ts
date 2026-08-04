@@ -1,13 +1,22 @@
 import type {
+  Activity,
+  ActivityInput,
   ApiEnvelope,
   BootstrapPayload,
   LoginResponse,
   MenuPermissionCode,
+  Notification,
   PublishTaskInput,
   PublishTaskResult,
+  ResultDecision,
+  RolePermission,
+  Submission,
+  SubmitResultInput,
   Task,
+  TaskParticipant,
   TaskStatus,
-  User,
+  UserRole,
+  WorkHourAppeal,
   WorkHourRecord,
   WorkHourStatus,
 } from '@/types/domain'
@@ -22,7 +31,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
 
   const json = (await response.json()) as ApiEnvelope<T>
-  if (!response.ok) {
+  if (!response.ok || !json.success) {
     const errorData = json.data as { message?: string } | undefined
     throw new Error(errorData?.message || `请求失败：${response.status}`)
   }
@@ -41,26 +50,139 @@ export function loginByAccount(account: string, password: string) {
   })
 }
 
-export function patchTaskStatus(taskId: number, status: TaskStatus) {
+export function patchTaskStatus(taskId: number, status: TaskStatus, operatorId: number) {
   return request<Task>(`/api/tasks/${taskId}/status`, {
     method: 'PATCH',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, operatorId }),
   })
 }
 
-export function publishTaskApi(payload: PublishTaskInput & { operatorId: number }) {
-  return request<PublishTaskResult>('/api/tasks/publish', {
+function serializeParticipantSpec(participants: TaskParticipant[]) {
+  return participants
+    .map((participant) => `${participant.userId}~${participant.division.replace(/[|~]/g, ' ').trim()}`)
+    .join('|')
+}
+
+function taskWritePayload(input: PublishTaskInput, operatorId: number) {
+  const primary = input.participants.find((participant) => participant.isPrimary)
+  return {
+    ...input,
+    assigneeName: primary?.userName ?? input.assigneeName,
+    participantSpec: serializeParticipantSpec(input.participants),
+    primaryAssigneeId: primary?.userId ?? 0,
+    needWorkHour: String(input.needWorkHour),
+    operatorId,
+  }
+}
+
+export function createDraftApi(input: PublishTaskInput, operatorId: number) {
+  return request<PublishTaskResult>('/api/tasks/drafts', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(taskWritePayload(input, operatorId)),
   })
 }
 
-export function updateUserMenuPermissionsApi(
-  userId: number,
+export function publishDraftApi(taskId: number, operatorId: number) {
+  return request<PublishTaskResult>(`/api/tasks/${taskId}/publish`, {
+    method: 'POST',
+    body: JSON.stringify({ operatorId }),
+  })
+}
+
+export function updateTaskAssignmentApi(
+  taskId: number,
+  groupName: string,
+  participants: TaskParticipant[],
+  operatorId: number,
+) {
+  const primary = participants.find((participant) => participant.isPrimary)
+  return request<Task>(`/api/tasks/${taskId}/assignment`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      groupName,
+      participantSpec: serializeParticipantSpec(participants),
+      primaryAssigneeId: primary?.userId ?? 0,
+      operatorId,
+    }),
+  })
+}
+
+export function submitResultApi(taskId: number, input: SubmitResultInput, operatorId: number) {
+  return request<Submission>(`/api/tasks/${taskId}/submissions`, {
+    method: 'POST',
+    body: JSON.stringify({ ...input, operatorId }),
+  })
+}
+
+export function reviewSubmissionApi(
+  submissionId: number,
+  decision: ResultDecision,
+  comment: string,
+  operatorId: number,
+) {
+  return request<Submission>(`/api/submissions/${submissionId}/review`, {
+    method: 'PATCH',
+    body: JSON.stringify({ decision, status: decision, comment, operatorId }),
+  })
+}
+
+export function archiveTaskApi(taskId: number, archiveTitle: string, archiveLink: string, operatorId: number) {
+  return request<Task>(`/api/tasks/${taskId}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({ archiveTitle, archiveLink, operatorId }),
+  })
+}
+
+export function reopenTaskApi(taskId: number, reason: string, operatorId: number) {
+  return request<Task>(`/api/tasks/${taskId}/reopen`, {
+    method: 'POST',
+    body: JSON.stringify({ reason, operatorId }),
+  })
+}
+
+export function createWorkHourApi(
+  taskId: number,
+  workDate: string,
+  hours: number,
+  description: string,
+  operatorId: number,
+) {
+  return request<WorkHourRecord>('/api/workhours', {
+    method: 'POST',
+    body: JSON.stringify({ taskId, workDate, hours: String(hours), description, operatorId }),
+  })
+}
+
+export function createWorkHourAppealApi(
+  recordId: number,
+  requestedHours: number,
+  reason: string,
+  operatorId: number,
+) {
+  return request<WorkHourAppeal>(`/api/workhours/${recordId}/appeals`, {
+    method: 'POST',
+    body: JSON.stringify({ requestedHours: String(requestedHours), reason, operatorId }),
+  })
+}
+
+export function reviewWorkHourAppealApi(
+  appealId: number,
+  status: '已通过' | '已驳回',
+  comment: string,
+  operatorId: number,
+) {
+  return request<WorkHourAppeal>(`/api/workhour-appeals/${appealId}/review`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, comment, operatorId }),
+  })
+}
+
+export function updateRoleMenuPermissionsApi(
+  role: UserRole,
   permissionCodes: MenuPermissionCode[],
   operatorId: number,
 ) {
-  return request<User>(`/api/users/${userId}/permissions`, {
+  return request<RolePermission>(`/api/roles/${role}/permissions`, {
     method: 'PATCH',
     body: JSON.stringify({
       permissionCodes: permissionCodes.join('|'),
@@ -69,17 +191,51 @@ export function updateUserMenuPermissionsApi(
   })
 }
 
-export function reviewWorkHourApi(recordId: number, status: WorkHourStatus, comment: string) {
+export function reviewWorkHourApi(recordId: number, status: WorkHourStatus, comment: string, operatorId: number) {
   return request<WorkHourRecord>(`/api/workhours/${recordId}/review`, {
     method: 'PATCH',
-    body: JSON.stringify({ status, comment }),
+    body: JSON.stringify({ status, comment, operatorId }),
   })
 }
 
-/** 审核前修改工时记录，供主席部长修正时长和说明。 */
-export function updateWorkHourApi(recordId: number, hours: number, comment: string) {
-  return request<WorkHourRecord>(`/api/workhours/${recordId}`, {
+/** 紧急情况下由主席或部长代改，并由后端按 50/50 记录计入工时。 */
+export function emergencyEditWorkHourApi(
+  recordId: number,
+  hours: number,
+  description: string,
+  reason: string,
+  operatorId: number,
+) {
+  return request<WorkHourRecord>(`/api/workhours/${recordId}/emergency-edit`, {
     method: 'PATCH',
-    body: JSON.stringify({ hours: String(hours), comment }),
+    body: JSON.stringify({ hours: String(hours), description, reason, operatorId }),
+  })
+}
+
+export function createActivityApi(input: ActivityInput, operatorId: number) {
+  return request<Activity>('/api/activities', {
+    method: 'POST',
+    body: JSON.stringify({ ...input, operatorId }),
+  })
+}
+
+export function updateActivityApi(activityId: number, input: ActivityInput, operatorId: number) {
+  return request<Activity>(`/api/activities/${activityId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ ...input, operatorId }),
+  })
+}
+
+export function updateCalendarPublishDateApi(entryId: number, publishDate: string, operatorId: number) {
+  return request<import('@/types/domain').CalendarEntry>(`/api/calendar/${entryId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ publishDate, operatorId }),
+  })
+}
+
+export function markNotificationReadApi(notificationId: number, operatorId: number) {
+  return request<Notification>(`/api/notifications/${notificationId}/read`, {
+    method: 'PATCH',
+    body: JSON.stringify({ operatorId }),
   })
 }

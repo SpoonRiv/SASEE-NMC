@@ -68,7 +68,7 @@ async function handleLogin() {
         <ul class="mt-7 grid gap-3 text-sm text-[color:var(--text-secondary)]">
           <li class="flex items-center gap-3">
             <ShieldCheck class="h-5 w-5 text-[color:var(--accent)]" />
-            按成员配置菜单与组织权限
+            按身份配置菜单与组织权限
           </li>
           <li class="flex items-center gap-3">
             <CalendarDays class="h-5 w-5 text-[color:var(--accent)]" />
@@ -76,7 +76,7 @@ async function handleLogin() {
           </li>
           <li class="flex items-center gap-3">
             <ListChecks class="h-5 w-5 text-[color:var(--accent)]" />
-            任务、工时与成果归档闭环
+            任务进度、工时与归档闭环
           </li>
         </ul>
       </section>

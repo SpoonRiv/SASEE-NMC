@@ -4,9 +4,6 @@ import {
   activities,
   calendarEntries,
   dashboardMetrics,
-  groupWorkload,
-  submissions,
-  taskStatusBoard,
   tasks,
   users,
   workGroups,
@@ -14,18 +11,32 @@ import {
   workflowStates,
 } from '@/mocks/demoData'
 import {
+  archiveTaskApi,
+  createActivityApi,
+  createDraftApi,
+  createWorkHourAppealApi,
+  createWorkHourApi,
+  emergencyEditWorkHourApi,
   fetchBootstrap,
   loginByAccount,
+  markNotificationReadApi,
   patchTaskStatus,
-  publishTaskApi,
+  publishDraftApi,
+  reopenTaskApi,
+  reviewSubmissionApi,
+  reviewWorkHourAppealApi,
   reviewWorkHourApi,
-  updateUserMenuPermissionsApi,
-  updateWorkHourApi,
+  submitResultApi,
+  updateActivityApi,
+  updateCalendarPublishDateApi,
+  updateRoleMenuPermissionsApi,
+  updateTaskAssignmentApi,
 } from '@/services/api'
 import {
   buildDashboardMetrics,
   buildGroupWorkload,
   buildTaskStatusBoard,
+  getDefaultMenuPermissions,
   getRoleCapabilities,
   MENU_PERMISSION_OPTIONS,
   normalizeTask,
@@ -33,15 +44,25 @@ import {
   normalizeWorkflowStates,
 } from '@/stores/app/support'
 import type {
+  ActivityInput,
   CalendarEntry,
   MenuPermissionCode,
+  Notification,
   OrganizationSummary,
+  PerformanceItem,
   PublishTaskInput,
   PublishTaskResult,
+  ResultDecision,
   RoleMatrixRow,
+  RolePermission,
+  Submission,
+  SubmitResultInput,
   Task,
+  TaskParticipant,
   TaskStatus,
   User,
+  UserRole,
+  WorkHourAppeal,
   WorkHourStatus,
 } from '@/types/domain'
 
@@ -50,17 +71,25 @@ export const useAppStore = defineStore('app', () => {
   const booting = ref(false)
   const initialized = ref(false)
   const usingRemote = ref(false)
+  const connectionMessage = ref('')
   const usersRef = ref<User[]>(users.map(normalizeUser))
   const activitiesRef = ref([...activities])
   const calendarEntriesRef = ref<CalendarEntry[]>([...calendarEntries])
   const taskItems = ref([...tasks])
   const workHourItems = ref([...workHours])
-  const submissionsRef = ref([...submissions])
+  const submissionsRef = ref<Submission[]>([])
+  const notificationsRef = ref<Notification[]>([])
+  const workHourAppealsRef = ref<WorkHourAppeal[]>([])
+  const performanceItemsRef = ref<PerformanceItem[]>([])
   const workGroupsRef = ref([...workGroups])
+  const rolePermissionsRef = ref<RolePermission[]>(
+    (['COUNSELOR', 'MINISTER', 'LEADER', 'CORE_MEMBER'] as UserRole[]).map((role) => ({
+      role,
+      menuPermissions: getDefaultMenuPermissions(role),
+    })),
+  )
   const workflowStatesRef = ref([...workflowStates])
   const dashboardMetricsRef = ref([...dashboardMetrics])
-  const taskStatusBoardRef = ref([...taskStatusBoard])
-  const groupWorkloadRef = ref([...groupWorkload])
   const organizationSummaries = ref<OrganizationSummary[]>([
     {
       name: '本科学生会',
@@ -69,10 +98,10 @@ export const useAppStore = defineStore('app', () => {
     },
   ])
   const roleMatrix = ref<RoleMatrixRow[]>([
-    { role: '辅导员', post: '学院老师', scope: '全部组织、全部任务、全部工时', actions: '组织配置、权限分发、导出统计、终审工时' },
-    { role: '主席和部长', post: '学生会主席、宣传一部部长、宣传二部部长', scope: '本组织任务与人员，不参加工作组', actions: '活动创建、任务分派、成果审核、工时审核' },
-    { role: '组长', post: '机动组组长', scope: '负责的工作组和本人负责任务', actions: '骨干分配、初审成果、进度跟进' },
-    { role: '骨干', post: '机动组骨干', scope: '本人参加工作组及参与任务', actions: '提交成果、填写工时、查看进度' },
+    { role: '辅导员', post: '学院老师', scope: '全部组织、全部任务、全部工时', actions: '组织配置、权限分发、进度监管、导出统计与工时审核' },
+    { role: '主席和部长', post: '学生会主席、宣传一部部长、宣传二部部长', scope: '本组织任务与人员，不参加工作组', actions: '活动创建、任务分派、进度管理、工时审核' },
+    { role: '组长', post: '机动组组长', scope: '负责的工作组和本人负责任务', actions: '骨干分配、任务推进、进度跟进' },
+    { role: '骨干', post: '机动组骨干', scope: '本人参加工作组及参与任务', actions: '执行任务、更新进度、填写工时' },
   ])
 
   const currentUser = computed(() => usersRef.value.find((item) => item.id === currentUserId.value) ?? null)
@@ -87,11 +116,11 @@ export const useAppStore = defineStore('app', () => {
   const roleSummary = computed(() => {
     switch (currentUser.value?.role) {
       case 'COUNSELOR':
-        return '关注全部任务待办与完成情况，可直接发布任务。'
+        return '查看全部业务数据，正式发布任务并审核工时。'
       case 'MINISTER':
-        return '负责分配任务组、指派执行人，也可自己参与任务、填报工时和整理归档。'
+        return '可创建任务草稿、统筹分派、更新进度、审核工时和完成归档。'
       case 'LEADER':
-        return '负责给骨干分配任务、跟进进度，也可自己执行任务并填报工时。'
+        return '负责本组任务分工、执行推进和工时填报。'
       default:
         return '聚焦我的任务进度和工时填报。'
     }
@@ -100,6 +129,42 @@ export const useAppStore = defineStore('app', () => {
   function isTaskInOrganization(task: Task, organization: string) {
     const activity = activitiesRef.value.find((item) => item.id === task.activityId)
     return activity?.organization === organization
+  }
+
+  function taskParticipants(task: Task): TaskParticipant[] {
+    if (task.participants?.length) {
+      return task.participants
+    }
+    const legacyAssignee = usersRef.value.find((user) => user.name === task.assigneeName)
+    if (!legacyAssignee || task.assigneeName === '待指派') {
+      return []
+    }
+    return [{
+      userId: legacyAssignee.id,
+      userName: legacyAssignee.name,
+      division: '任务执行',
+      isPrimary: true,
+    }]
+  }
+
+  function normalizeTaskRelations(task: Task): Task {
+    const normalized = normalizeTask(task)
+    const participants = taskParticipants(normalized)
+    const primary = participants.find((participant) => participant.isPrimary) ?? participants[0]
+    return {
+      ...normalized,
+      participants: participants.map((participant) => ({
+        ...participant,
+        isPrimary: participant.userId === primary?.userId,
+      })),
+      assigneeName: primary?.userName ?? normalized.assigneeName,
+    }
+  }
+
+  function isTaskParticipant(task: Task, user: User) {
+    return taskParticipants(task).some(
+      (participant) => participant.userId === user.id || participant.userName === user.name,
+    )
   }
 
   const visibleTaskItems = computed(() => {
@@ -111,30 +176,36 @@ export const useAppStore = defineStore('app', () => {
       return taskItems.value
     }
     if (user.role === 'MINISTER') {
-      return taskItems.value.filter(
-        (task) =>
-          isTaskInOrganization(task, user.organization) ||
-          task.reviewerName === user.name ||
-          task.assigneeName === user.name,
-      )
+      return taskItems.value
     }
     if (user.role === 'LEADER') {
       return taskItems.value.filter(
         (task) =>
           user.managedGroups.includes(task.groupName) ||
-          task.assigneeName === user.name ||
+          isTaskParticipant(task, user) ||
           task.reviewerName === user.name,
       )
     }
-    return taskItems.value.filter((task) => task.assigneeName === user.name || task.reviewerName === user.name)
+    return taskItems.value.filter(
+      (task) => task.publicationStatus !== '草稿' &&
+        (isTaskParticipant(task, user) || task.reviewerName === user.name),
+    )
+  })
+
+  const visibleActivities = computed(() => {
+    const user = currentUser.value
+    if (!user || user.role === 'COUNSELOR') {
+      return activitiesRef.value
+    }
+    if (user.role === 'MINISTER') {
+      return activitiesRef.value
+    }
+    const visibleActivityIds = new Set(visibleTaskItems.value.map((task) => task.activityId))
+    return activitiesRef.value.filter((activity) => visibleActivityIds.has(activity.id))
   })
 
   const pendingTasks = computed(() =>
     visibleTaskItems.value.filter((task) => task.status !== '已完成'),
-  )
-
-  const pendingWorkHours = computed(() =>
-    workHourItems.value.filter((item) => item.reviewStatus === '待审核'),
   )
 
   const visibleWorkHours = computed(() => {
@@ -146,13 +217,65 @@ export const useAppStore = defineStore('app', () => {
       return workHourItems.value
     }
     if (user.role === 'MINISTER') {
-      return workHourItems.value.filter((item) => {
-        const task = taskItems.value.find((candidate) => candidate.id === item.taskId)
-        return task ? isTaskInOrganization(task, user.organization) : item.userName === user.name
-      })
+      return workHourItems.value
+    }
+    if (user.role === 'LEADER') {
+      const visibleTaskIds = new Set(visibleTaskItems.value.map((task) => task.id))
+      return workHourItems.value.filter((item) => visibleTaskIds.has(item.taskId))
     }
     return workHourItems.value.filter((item) => item.userName === user.name)
   })
+
+  const visibleSubmissions = computed(() => {
+    const visibleTaskIds = new Set(visibleTaskItems.value.map((task) => task.id))
+    return submissionsRef.value.filter((submission) => visibleTaskIds.has(submission.taskId))
+  })
+
+  const visibleWorkHourAppeals = computed(() => {
+    const user = currentUser.value
+    if (!user) return workHourAppealsRef.value
+    if (user.role === 'COUNSELOR' || user.role === 'MINISTER') return workHourAppealsRef.value
+    return workHourAppealsRef.value.filter((appeal) =>
+      appeal.applicantId === user.id || appeal.applicantName === user.name,
+    )
+  })
+
+  const userNotifications = computed(() => {
+    const userId = currentUser.value?.id
+    if (!userId) return []
+    return notificationsRef.value
+      .filter((notification) => notification.userId === userId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+  })
+
+  const unreadNotificationCount = computed(() =>
+    userNotifications.value.filter((notification) => !notification.read).length,
+  )
+
+  function latestSubmissionForTask(taskId: number) {
+    return submissionsRef.value
+      .filter((submission) => submission.taskId === taskId)
+      .sort((left, right) => (right.versionNo ?? right.id) - (left.versionNo ?? left.id))[0] ?? null
+  }
+
+  function canReviewSubmission(task: Task) {
+    const user = currentUser.value
+    if (!user) return false
+    const latestSubmission = latestSubmissionForTask(task.id)
+    if (latestSubmission?.submitterName === user.name) return false
+    if (task.reviewStage === '部长初审' || task.reviewStage === '组长初审') {
+      return user.role === 'MINISTER' && user.postName.includes('部长')
+    }
+    if (task.reviewStage === '主席部长复审') {
+      return user.role === 'MINISTER' && latestSubmission?.reviewedBy !== user.name
+    }
+    return task.reviewStage === '已通过' && user.role === 'COUNSELOR' &&
+      (!latestSubmission?.counselorDecision || latestSubmission.counselorDecision === '未操作')
+  }
+
+  const pendingWorkHours = computed(() =>
+    visibleWorkHours.value.filter((item) => item.reviewStatus === '待审核'),
+  )
 
   const todoTaskCount = computed(() => pendingTasks.value.length)
   const completedTaskCount = computed(() => visibleTaskItems.value.filter((task) => task.status === '已完成').length)
@@ -177,9 +300,7 @@ export const useAppStore = defineStore('app', () => {
     }
 
     if (user.role === 'MINISTER') {
-      return usersRef.value.filter(
-        (item) => item.organization === user.organization && item.role !== 'COUNSELOR',
-      )
+      return usersRef.value.filter((item) => item.role !== 'COUNSELOR')
     }
 
     if (user.role === 'LEADER') {
@@ -206,7 +327,7 @@ export const useAppStore = defineStore('app', () => {
       return taskItems.value.filter(
         (task) =>
           isTaskInOrganization(task, user.organization) ||
-          task.assigneeName === user.name ||
+          isTaskParticipant(task, user) ||
           task.reviewerName === user.name,
       )
     }
@@ -214,12 +335,12 @@ export const useAppStore = defineStore('app', () => {
       return taskItems.value.filter(
         (task) =>
           user.managedGroups.includes(task.groupName) ||
-          task.assigneeName === user.name ||
+          isTaskParticipant(task, user) ||
           task.reviewerName === user.name,
       )
     }
     return taskItems.value.filter(
-      (task) => task.assigneeName === user.name || task.reviewerName === user.name,
+      (task) => isTaskParticipant(task, user) || task.reviewerName === user.name,
     )
   }
 
@@ -229,27 +350,115 @@ export const useAppStore = defineStore('app', () => {
 
   function refreshDerivedState() {
     dashboardMetricsRef.value = buildDashboardMetrics(taskItems.value, workHourItems.value)
-    taskStatusBoardRef.value = buildTaskStatusBoard(taskItems.value)
-    groupWorkloadRef.value = buildGroupWorkload(taskItems.value)
   }
 
-  /** 返回下一个宣传日历条目编号。 */
-  function getNextCalendarEntryId() {
-    return Math.max(...calendarEntriesRef.value.map((item) => item.id), 1000) + 1
+  const scopedTaskStatusBoard = computed(() => buildTaskStatusBoard(visibleTaskItems.value))
+  const scopedGroupWorkload = computed(() => buildGroupWorkload(visibleTaskItems.value))
+
+  const businessMetrics = computed(() => {
+    const publishedTasks = visibleTaskItems.value.filter((task) => task.publicationStatus !== '草稿')
+    const completed = publishedTasks.filter((task) => task.status === '已完成').length
+    const today = new Date().toISOString().slice(0, 10)
+    const overdueTasks = publishedTasks.filter(
+      (task) => task.status !== '已完成' && task.deadline.slice(0, 10) < today,
+    ).length
+    const approvedHours = visibleWorkHours.value.filter((record) => record.reviewStatus === '已通过')
+    const effectiveHours = approvedHours.reduce(
+      (total, record) => total + (record.creditedHours ?? record.hours) + (record.editorCreditedHours ?? 0),
+      0,
+    )
+    const archived = publishedTasks.filter((task) => task.status === '已完成' && task.archiveLink).length
+    const passedResults = submissionsRef.value.filter((submission) => submission.status === '已通过').length
+    const weightedPerformance = performanceItemsRef.value.length
+      ? performanceItemsRef.value.reduce((total, item) => total + item.weightedPerformance, 0)
+      : approvedHours.reduce((total, record) => {
+          const task = taskItems.value.find((item) => item.id === record.taskId)
+          const credited = (record.creditedHours ?? record.hours) + (record.editorCreditedHours ?? 0)
+          return total + credited * (task?.performanceWeight ?? 1)
+        }, 0)
+
+    return {
+      completionRate: publishedTasks.length ? completed / publishedTasks.length : 0,
+      overdueTasks,
+      effectiveHours,
+      resultPassRate: submissionsRef.value.length ? passedResults / submissionsRef.value.length : 0,
+      weightedPerformance,
+      pendingAppeals: workHourAppealsRef.value.filter((item) => item.status === '待处理').length,
+      archiveRate: publishedTasks.length ? archived / publishedTasks.length : 0,
+    }
+  })
+
+  function allRequiredWorkHoursApproved(task: Task) {
+    if (!task.needWorkHour) {
+      return true
+    }
+    const participants = taskParticipants(task)
+    if (!participants.length) {
+      return false
+    }
+    return participants.every((participant) => {
+      const records = workHourItems.value.filter(
+        (record) => record.taskId === task.id && record.userName === participant.userName,
+      )
+      return records.length > 0 && records.every((record) => record.reviewStatus === '已通过')
+    })
+  }
+
+  function canArchiveTask(task: Task) {
+    return task.publicationStatus === '已发布' &&
+      task.status === '待整理归档' &&
+      allRequiredWorkHoursApproved(task)
+  }
+
+  function canReopenTask(task: Task) {
+    const user = currentUser.value
+    const isPrimaryAssignee = Boolean(user && taskParticipants(task).some((participant) =>
+      participant.isPrimary && (participant.userId === user.id || participant.userName === user.name),
+    ))
+    return task.status === '已完成' && Boolean(
+      user && (user.role === 'COUNSELOR' || isPrimaryAssignee),
+    )
   }
 
   function applyBootstrapData(payload: Awaited<ReturnType<typeof fetchBootstrap>>) {
     usersRef.value = payload.users.map(normalizeUser)
     activitiesRef.value = payload.activities
     calendarEntriesRef.value = payload.calendarEntries
-    taskItems.value = payload.tasks.map(normalizeTask)
-    submissionsRef.value = payload.submissions
-    workHourItems.value = payload.workHours
+    taskItems.value = payload.tasks.map(normalizeTaskRelations)
+    submissionsRef.value = (payload.submissions ?? []).map((submission, index) => ({
+      ...submission,
+      versionNo: submission.versionNo ?? index + 1,
+      reviewStage: submission.reviewStage ?? '部长初审',
+      counselorDecision: submission.counselorDecision ?? '未操作',
+    }))
+    workHourItems.value = payload.workHours.map((record) => ({
+      ...record,
+      description: record.description ?? record.reviewComment ?? '',
+      creditedHours: record.creditedHours ?? record.hours,
+      editorCreditedHours: record.editorCreditedHours ?? 0,
+    }))
+    workHourAppealsRef.value = payload.workHourAppeals ?? []
+    notificationsRef.value = payload.notifications ?? []
+    performanceItemsRef.value = payload.reports.performanceItems ?? []
     workGroupsRef.value = payload.workGroups
     workflowStatesRef.value = normalizeWorkflowStates(payload.workflowStates)
     organizationSummaries.value = payload.organization.organizations
     roleMatrix.value = payload.organization.roleMatrix
+    if (payload.organization.rolePermissions?.length) {
+      rolePermissionsRef.value = payload.organization.rolePermissions.map((item) => ({
+        role: item.role,
+        menuPermissions: [...item.menuPermissions],
+      }))
+    }
     refreshDerivedState()
+  }
+
+  async function refreshRemoteData() {
+    try {
+      applyBootstrapData(await fetchBootstrap())
+    } catch {
+      // 写操作已由服务端确认时，不因二次刷新失败误报为保存失败。
+    }
   }
 
   async function initialize() {
@@ -261,8 +470,10 @@ export const useAppStore = defineStore('app', () => {
       const payload = await fetchBootstrap()
       applyBootstrapData(payload)
       usingRemote.value = true
+      connectionMessage.value = ''
     } catch {
       usingRemote.value = false
+      connectionMessage.value = '当前为离线演示视图，无法保存业务操作。'
     } finally {
       initialized.value = true
       booting.value = false
@@ -282,6 +493,7 @@ export const useAppStore = defineStore('app', () => {
         usersRef.value = [...usersRef.value, normalizedUser]
       }
       usingRemote.value = true
+      connectionMessage.value = ''
       return true
     } catch {
       return false
@@ -292,236 +504,357 @@ export const useAppStore = defineStore('app', () => {
     currentUserId.value = null
   }
 
+  function requireRemoteWrite() {
+    if (!usingRemote.value) {
+      throw new Error(connectionMessage.value || '当前未连接业务服务，操作未保存。')
+    }
+    const operator = currentUser.value
+    if (!operator) {
+      throw new Error('请先登录后再操作。')
+    }
+    return operator
+  }
+
+  function nextTaskStatus(task: Task): TaskStatus | null {
+    if (task.status === '待分配') {
+      return '进行中'
+    }
+    return null
+  }
+
   async function updateTaskStatus(taskId: number, status: TaskStatus) {
-    if (usingRemote.value) {
-      try {
-        const updated = await patchTaskStatus(taskId, status)
-        taskItems.value = taskItems.value.map((item) => (item.id === taskId ? normalizeTask(updated) : item))
-        refreshDerivedState()
-        return
-      } catch {
-        usingRemote.value = false
-      }
+    const operator = requireRemoteWrite()
+    const task = visibleTaskItems.value.find((item) => item.id === taskId)
+    if (!task || !roleCapabilities.value.canManageProgress) {
+      throw new Error('当前账号不能更新该任务进度。')
     }
-    const target = taskItems.value.find((item) => item.id === taskId)
-    if (target) {
-      target.status = status
-      refreshDerivedState()
+    if (nextTaskStatus(task) !== status) {
+      throw new Error('请按任务流程顺序更新进度。')
     }
+    const updated = await patchTaskStatus(taskId, status, operator.id)
+    taskItems.value = taskItems.value.map((item) =>
+      item.id === taskId ? normalizeTaskRelations(updated) : item,
+    )
+    refreshDerivedState()
   }
 
   async function reviewWorkHour(recordId: number, status: WorkHourStatus, comment: string) {
-    if (usingRemote.value) {
-      try {
-        const updated = await reviewWorkHourApi(recordId, status, comment)
-        workHourItems.value = workHourItems.value.map((item) => (item.id === recordId ? updated : item))
-        refreshDerivedState()
-        return
-      } catch {
-        usingRemote.value = false
-      }
+    const operator = requireRemoteWrite()
+    if (!roleCapabilities.value.canReviewWorkHours) {
+      throw new Error('当前账号不能审核工时。')
     }
-    const target = workHourItems.value.find((item) => item.id === recordId)
-    if (target) {
-      target.reviewStatus = status
-      target.reviewComment = comment
-      refreshDerivedState()
+    const updated = await reviewWorkHourApi(recordId, status, comment, operator.id)
+    workHourItems.value = workHourItems.value.map((item) => (item.id === recordId ? updated : item))
+    const relatedTask = taskItems.value.find((task) => task.id === updated.taskId)
+    if (relatedTask?.status === '待填报工时' && allRequiredWorkHoursApproved(relatedTask)) {
+      relatedTask.status = '待整理归档'
     }
-  }
-
-  /** 审核前允许负责人修正工时数与说明。 */
-  async function updateWorkHour(recordId: number, hours: number, comment: string) {
-    if (usingRemote.value) {
-      try {
-        const updated = await updateWorkHourApi(recordId, hours, comment)
-        workHourItems.value = workHourItems.value.map((item) => (item.id === recordId ? updated : item))
-        refreshDerivedState()
-        return
-      } catch {
-        usingRemote.value = false
-      }
-    }
-    const target = workHourItems.value.find((item) => item.id === recordId)
-    if (target) {
-      target.hours = hours > 0 ? hours : target.hours
-      target.reviewComment = comment || target.reviewComment
-      refreshDerivedState()
-    }
-  }
-
-  async function publishTask(input: PublishTaskInput): Promise<PublishTaskResult> {
-    const operator = currentUser.value
-    if (!operator) {
-      throw new Error('请先登录后再发布任务。')
-    }
-    if (!hasMenuPermission('PUBLISH_TASK')) {
-      throw new Error('当前账号没有发布任务权限。')
-    }
-
-    if (usingRemote.value) {
-      const published = await publishTaskApi({
-        ...input,
-        operatorId: operator.id,
-      })
-      const normalizedTask = normalizeTask(published.task)
-      taskItems.value = [
-        normalizedTask,
-        ...taskItems.value.filter((item) => item.id !== normalizedTask.id),
-      ]
-      calendarEntriesRef.value = [
-        ...calendarEntriesRef.value.filter((item) => item.id !== published.calendarEntry.id),
-        published.calendarEntry,
-      ].sort((left, right) => left.publishDate.localeCompare(right.publishDate))
-      refreshDerivedState()
-      return {
-        task: normalizedTask,
-        calendarEntry: published.calendarEntry,
-      }
-    }
-
-    const nextId = Math.max(...taskItems.value.map((item) => item.id), 200) + 1
-    const activity = activitiesRef.value.find((item) => item.id === input.activityId)
-    if (!activity) {
-      throw new Error('请选择有效的所属活动。')
-    }
-    const task: Task = {
-      id: nextId,
-      activityId: input.activityId,
-      taskName: input.taskName,
-      taskType: input.taskType,
-      groupName: input.groupName,
-      assigneeName: input.assigneeName,
-      reviewerName: input.reviewerName,
-      status: '待分配',
-      deadline: input.deadline,
-      needWorkHour: true,
-      priority: input.priority,
-    }
-    const calendarEntry: CalendarEntry = {
-      id: getNextCalendarEntryId(),
-      publishDate: input.publishDate,
-      activityTitle: activity.title,
-      taskName: input.taskName,
-      groupName: input.groupName,
-      ownerName: input.reviewerName,
-      assigneeName: input.assigneeName,
-      status: '待分配',
-      publishedBy: operator.name,
-      publishedByRole: operator.role,
-      updatedBy: operator.name,
-      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-    }
-    taskItems.value = [task, ...taskItems.value]
-    calendarEntriesRef.value = [...calendarEntriesRef.value, calendarEntry].sort((left, right) =>
-      left.publishDate.localeCompare(right.publishDate),
-    )
     refreshDerivedState()
-    return { task, calendarEntry }
+    await refreshRemoteData()
   }
 
-  async function updateUserMenuPermissions(userId: number, permissionCodes: MenuPermissionCode[]) {
-    const operator = currentUser.value
-    if (!operator || operator.role !== 'COUNSELOR') {
-      throw new Error('只有辅导员可以配置学生权限。')
+  async function emergencyEditWorkHour(
+    recordId: number,
+    hours: number,
+    description: string,
+    reason: string,
+  ) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'MINISTER') {
+      throw new Error('只有主席或部长可以在紧急情况下代改工时。')
+    }
+    if (!reason.trim()) {
+      throw new Error('紧急代改必须填写原因。')
+    }
+    const updated = await emergencyEditWorkHourApi(
+      recordId,
+      hours,
+      description.trim(),
+      reason.trim(),
+      operator.id,
+    )
+    workHourItems.value = workHourItems.value.map((item) => (item.id === recordId ? updated : item))
+    refreshDerivedState()
+  }
+
+  async function createDraft(input: PublishTaskInput): Promise<PublishTaskResult> {
+    const operator = requireRemoteWrite()
+    if (!hasMenuPermission('PUBLISH_TASK')) {
+      throw new Error('当前账号没有创建任务权限。')
+    }
+    if (operator.role !== 'MINISTER' || input.publicationStatus !== '草稿') {
+      throw new Error('草稿由主席或部长创建。')
+    }
+    if (input.participants.length && input.participants.filter((item) => item.isPrimary).length !== 1) {
+      throw new Error('参与人中必须且只能指定一名主要负责人。')
+    }
+
+    const published = await createDraftApi(input, operator.id)
+    const normalizedTask = normalizeTaskRelations(published.task)
+    taskItems.value = [
+      normalizedTask,
+      ...taskItems.value.filter((item) => item.id !== normalizedTask.id),
+    ]
+    const calendarEntry = published.calendarEntry
+    if (calendarEntry) {
+      calendarEntriesRef.value = [
+        ...calendarEntriesRef.value.filter((item) => item.id !== calendarEntry.id),
+        calendarEntry,
+      ].sort((left, right) => left.publishDate.localeCompare(right.publishDate))
+    }
+    refreshDerivedState()
+    return { task: normalizedTask, calendarEntry }
+  }
+
+  async function publishDraft(taskId: number) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'COUNSELOR') {
+      throw new Error('只有辅导员可以正式发布任务。')
+    }
+    const result = await publishDraftApi(taskId, operator.id)
+    const task = normalizeTaskRelations(result.task)
+    taskItems.value = taskItems.value.map((item) => (item.id === taskId ? task : item))
+    if (result.calendarEntry) {
+      calendarEntriesRef.value = [
+        ...calendarEntriesRef.value.filter((item) => item.id !== result.calendarEntry?.id),
+        result.calendarEntry,
+      ].sort((left, right) => left.publishDate.localeCompare(right.publishDate))
+    }
+    refreshDerivedState()
+    await refreshRemoteData()
+    return task
+  }
+
+  async function updateRoleMenuPermissions(role: UserRole, permissionCodes: MenuPermissionCode[]) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'COUNSELOR') {
+      throw new Error('只有辅导员可以配置身份权限。')
+    }
+    if (role === 'COUNSELOR') {
+      throw new Error('辅导员权限为系统固定配置。')
     }
 
     const normalizedCodes = [
-      ...new Set<MenuPermissionCode>(['CALENDAR', ...permissionCodes]),
+      ...new Set<MenuPermissionCode>([
+        'CALENDAR',
+        ...(role === 'MINISTER' ? ['PUBLISH_TASK' as const] : []),
+        ...permissionCodes,
+      ]),
     ]
-    if (usingRemote.value) {
-      const updated = normalizeUser(
-        await updateUserMenuPermissionsApi(userId, normalizedCodes, operator.id),
-      )
-      usersRef.value = usersRef.value.map((item) => (item.id === userId ? updated : item))
-      return
+    const updated = await updateRoleMenuPermissionsApi(role, normalizedCodes, operator.id)
+    const normalizedPermission: RolePermission = {
+      role: updated.role,
+      menuPermissions: [...updated.menuPermissions],
     }
-
-    const target = usersRef.value.find((item) => item.id === userId)
-    if (!target || target.role === 'COUNSELOR') {
-      throw new Error('该账号不能修改。')
-    }
-    target.menuPermissions = normalizedCodes
-  }
-
-  function assignTaskGroup(taskId: number, groupName: string) {
-    const group = workGroupsRef.value.find((item) => item.name === groupName)
-    taskItems.value = taskItems.value.map((task) =>
-      task.id === taskId
-        ? {
-            ...task,
-            groupName,
-            reviewerName: group?.leaderName ?? task.reviewerName,
-          }
-        : task,
+    rolePermissionsRef.value = rolePermissionsRef.value.map((item) =>
+      item.role === role ? normalizedPermission : item,
     )
-    refreshDerivedState()
-  }
-
-  function assignTaskMember(taskId: number, assigneeName: string) {
-    taskItems.value = taskItems.value.map((task) =>
-      task.id === taskId
-        ? {
-            ...task,
-            assigneeName,
-            status: task.status === '待分配' ? '进行中' : task.status,
-          }
-        : task,
+    usersRef.value = usersRef.value.map((item) =>
+      item.role === role
+        ? { ...item, menuPermissions: [...normalizedPermission.menuPermissions] }
+        : item,
     )
-    refreshDerivedState()
   }
 
-  function submitWorkHour(taskId: number, hours: number, comment: string) {
-    const userName = currentUser.value?.name ?? '当前成员'
-    const nextId = Math.max(...workHourItems.value.map((item) => item.id), 400) + 1
-    const existing = workHourItems.value.find((item) => item.taskId === taskId && item.userName === userName)
-
-    if (existing) {
-      existing.hours = hours
-      existing.reviewStatus = '待审核'
-      existing.reviewComment = comment
-    } else {
-      workHourItems.value = [
-        {
-          id: nextId,
-          taskId,
-          userName,
-          hours,
-          workDate: new Date().toISOString().slice(0, 10),
-          reviewStatus: '待审核',
-          reviewComment: comment,
-        },
-        ...workHourItems.value,
-      ]
+  async function updateTaskAssignment(taskId: number, groupName: string, participants: TaskParticipant[]) {
+    const operator = requireRemoteWrite()
+    if (!roleCapabilities.value.canAssignMember && operator.role !== 'COUNSELOR') {
+      throw new Error('当前账号不能分配执行人。')
     }
+    const assignmentParticipants = operator.role === 'COUNSELOR' ? [] : participants
+    if (operator.role !== 'COUNSELOR' &&
+      (!assignmentParticipants.length || assignmentParticipants.filter((item) => item.isPrimary).length !== 1)) {
+      throw new Error('请至少选择一名参与人，并指定唯一主要负责人。')
+    }
+    const updated = normalizeTaskRelations(
+      await updateTaskAssignmentApi(taskId, groupName, assignmentParticipants, operator.id),
+    )
+    taskItems.value = taskItems.value.map((task) => (task.id === taskId ? updated : task))
+    refreshDerivedState()
+    await refreshRemoteData()
+    return updated
+  }
 
+  async function submitResult(taskId: number, input: SubmitResultInput) {
+    const operator = requireRemoteWrite()
     const task = taskItems.value.find((item) => item.id === taskId)
-    if (task && task.status === '待填报工时') {
-      task.status = '待整理归档'
+    if (!task || !isTaskParticipant(task, operator)) {
+      throw new Error('只有任务参与人可以提交成果版本。')
     }
-    refreshDerivedState()
+    const submission = await submitResultApi(taskId, input, operator.id)
+    submissionsRef.value = [submission, ...submissionsRef.value]
+    task.reviewStage = submission.reviewStage ?? '部长初审'
+    task.status = '审核修改中'
+    await refreshRemoteData()
+    return submission
   }
 
-  function saveArchive(taskId: number, archiveTitle: string, archiveLink: string) {
-    taskItems.value = taskItems.value.map((task) =>
-      task.id === taskId
-        ? {
-            ...task,
-            archiveTitle,
-            archiveLink,
-            status: '已完成',
-          }
-        : task,
+  async function reviewSubmission(submissionId: number, decision: ResultDecision, comment: string) {
+    const operator = requireRemoteWrite()
+    const existing = submissionsRef.value.find((item) => item.id === submissionId)
+    const task = existing ? taskItems.value.find((item) => item.id === existing.taskId) : null
+    if (!task || !canReviewSubmission(task)) {
+      throw new Error('当前账号不能办理此成果审核节点。')
+    }
+    if (!comment.trim()) {
+      throw new Error('请填写审核意见。')
+    }
+    const submission = await reviewSubmissionApi(submissionId, decision, comment.trim(), operator.id)
+    submissionsRef.value = submissionsRef.value.map((item) =>
+      item.id === submissionId ? submission : item,
     )
+
+    if (submission.reviewStage) {
+      task.reviewStage = submission.reviewStage
+      if (submission.reviewStage === '已通过') {
+        task.status = task.needWorkHour ? '待填报工时' : '待整理归档'
+      } else if (submission.reviewStage === '退回修改' ||
+        submission.reviewStage === '部长初审' ||
+        submission.reviewStage === '组长初审' ||
+        submission.reviewStage === '主席部长复审') {
+        task.status = '审核修改中'
+      }
+    }
+    await refreshRemoteData()
+    return submission
+  }
+
+  async function submitWorkHour(taskId: number, workDate: string, hours: number, description: string) {
+    const operator = requireRemoteWrite()
+    const task = taskItems.value.find((item) => item.id === taskId)
+    if (!task || !isTaskParticipant(task, operator)) {
+      throw new Error('工时只能关联本人参与的任务。')
+    }
+    if (!workDate || hours <= 0 || !description.trim()) {
+      throw new Error('请完整填写工作日期、工时和工作说明。')
+    }
+    const record = await createWorkHourApi(taskId, workDate, hours, description.trim(), operator.id)
+    workHourItems.value = [record, ...workHourItems.value.filter((item) => item.id !== record.id)]
     refreshDerivedState()
+    await refreshRemoteData()
+    return record
+  }
+
+  async function submitWorkHourAppeal(recordId: number, requestedHours: number, reason: string) {
+    const operator = requireRemoteWrite()
+    const record = workHourItems.value.find((item) => item.id === recordId)
+    if (!record || record.userName !== operator.name || record.reviewStatus === '待审核') {
+      throw new Error('只能对本人已审核的工时记录提交申诉。')
+    }
+    if (requestedHours <= 0 || !reason.trim()) {
+      throw new Error('请填写申请工时和申诉原因。')
+    }
+    const appeal = await createWorkHourAppealApi(recordId, requestedHours, reason.trim(), operator.id)
+    workHourAppealsRef.value = [appeal, ...workHourAppealsRef.value]
+    await refreshRemoteData()
+    return appeal
+  }
+
+  async function reviewWorkHourAppeal(
+    appealId: number,
+    status: '已通过' | '已驳回',
+    comment: string,
+  ) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'COUNSELOR' && operator.role !== 'MINISTER') {
+      throw new Error('只有辅导员、主席或部长可以审批工时申诉。')
+    }
+    if (!comment.trim()) throw new Error('请填写审批意见。')
+    const appeal = await reviewWorkHourAppealApi(appealId, status, comment.trim(), operator.id)
+    workHourAppealsRef.value = workHourAppealsRef.value.map((item) =>
+      item.id === appealId ? appeal : item,
+    )
+    if (status === '已通过') {
+      workHourItems.value = workHourItems.value.map((record) =>
+        record.id === appeal.workHourId ? { ...record, hours: appeal.requestedHours } : record,
+      )
+      refreshDerivedState()
+    }
+    await refreshRemoteData()
+    return appeal
+  }
+
+  async function updateCalendarPublishDate(entryId: number, publishDate: string) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'COUNSELOR' && operator.role !== 'MINISTER') {
+      throw new Error('当前账号只能查看宣传日历。')
+    }
+    const updated = await updateCalendarPublishDateApi(entryId, publishDate, operator.id)
+    calendarEntriesRef.value = calendarEntriesRef.value
+      .map((entry) => entry.id === entryId ? updated : entry)
+      .sort((left, right) => left.publishDate.localeCompare(right.publishDate))
+    return updated
+  }
+
+  async function markNotificationRead(notificationId: number) {
+    const operator = requireRemoteWrite()
+    const updated = await markNotificationReadApi(notificationId, operator.id)
+    notificationsRef.value = notificationsRef.value.map((notification) =>
+      notification.id === notificationId ? updated : notification,
+    )
+    return updated
+  }
+
+  async function saveArchive(taskId: number, archiveTitle: string, archiveLink: string) {
+    const operator = requireRemoteWrite()
+    const task = taskItems.value.find((item) => item.id === taskId)
+    if (!task || operator.role !== 'MINISTER') {
+      throw new Error('只有主席或部长可以完成归档。')
+    }
+    if (!canArchiveTask(task)) {
+      throw new Error('任务进入待整理归档状态，且所有参与人工时均通过后才能归档。')
+    }
+    const updated = normalizeTaskRelations(
+      await archiveTaskApi(taskId, archiveTitle.trim(), archiveLink.trim(), operator.id),
+    )
+    taskItems.value = taskItems.value.map((item) => (item.id === taskId ? updated : item))
+    refreshDerivedState()
+    return updated
+  }
+
+  async function reopenTask(taskId: number, reason: string) {
+    const operator = requireRemoteWrite()
+    const task = taskItems.value.find((item) => item.id === taskId)
+    if (!task || !canReopenTask(task)) {
+      throw new Error('只有辅导员或该任务指定负责人可以重新打开。')
+    }
+    if (!reason.trim()) {
+      throw new Error('重新打开必须填写原因。')
+    }
+    const updated = normalizeTaskRelations(await reopenTaskApi(taskId, reason.trim(), operator.id))
+    taskItems.value = taskItems.value.map((item) => (item.id === taskId ? updated : item))
+    refreshDerivedState()
+    return updated
+  }
+
+  async function saveActivity(input: ActivityInput, activityId?: number) {
+    const operator = requireRemoteWrite()
+    if (!roleCapabilities.value.canManageActivities) {
+      throw new Error('当前账号只能查看活动。')
+    }
+    const updated = activityId
+      ? await updateActivityApi(activityId, input, operator.id)
+      : await createActivityApi(input, operator.id)
+    activitiesRef.value = [
+      updated,
+      ...activitiesRef.value.filter((activity) => activity.id !== updated.id),
+    ]
+    return updated
   }
 
   refreshDerivedState()
 
   return {
     activities: activitiesRef,
+    visibleActivities,
     calendarEntries: calendarEntriesRef,
     assignableUsers,
     booting,
+    connectionMessage,
+    businessMetrics,
+    canArchiveTask,
+    canReviewSubmission,
+    canReopenTask,
     completedTaskCount,
     currentUser,
     dashboardMetrics: dashboardMetricsRef,
@@ -531,28 +864,46 @@ export const useAppStore = defineStore('app', () => {
     roleLabel,
     roleSummary,
     initialize,
-    groupWorkload: groupWorkloadRef,
+    groupWorkload: scopedGroupWorkload,
     login,
     logout,
-    publishTask,
+    latestSubmissionForTask,
+    markNotificationRead,
+    notifications: userNotifications,
+    unreadNotificationCount,
+    performanceItems: performanceItemsRef,
+    createDraft,
+    publishDraft,
     organizationSummaries,
     pendingTasks,
     pendingWorkHours,
     reviewWorkHour,
+    reviewSubmission,
+    reviewWorkHourAppeal,
+    emergencyEditWorkHour,
     roleMatrix,
-    assignTaskGroup,
-    assignTaskMember,
+    rolePermissions: rolePermissionsRef,
+    updateTaskAssignment,
+    saveActivity,
     saveArchive,
-    submissions: submissionsRef,
+    reopenTask,
+    nextTaskStatus,
     taskItems,
-    taskStatusBoard: taskStatusBoardRef,
+    taskStatusBoard: scopedTaskStatusBoard,
+    taskParticipants,
     todoTaskCount,
     getJoinedGroups,
     getUserPendingTasks,
     submitWorkHour,
-    updateWorkHour,
+    submitResult,
+    submitWorkHourAppeal,
+    submissions: submissionsRef,
+    visibleSubmissions,
+    visibleWorkHourAppeals,
+    workHourAppeals: workHourAppealsRef,
+    updateCalendarPublishDate,
     updateTaskStatus,
-    updateUserMenuPermissions,
+    updateRoleMenuPermissions,
     usingRemote,
     users: usersRef,
     visibleTaskItems,

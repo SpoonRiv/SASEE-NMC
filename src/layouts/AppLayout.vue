@@ -28,7 +28,9 @@ const router = useRouter()
 const store = useAppStore()
 const { isDark, toggleTheme } = useTheme()
 const showCompactNav = ref(false)
+const showNotifications = ref(false)
 const showPasswordModal = ref(false)
+const notificationError = ref('')
 const passwordError = ref('')
 const passwordSuccess = ref('')
 const passwordForm = reactive({
@@ -96,22 +98,18 @@ const menuRegistry = [
 const navItems = computed(() =>
   menuRegistry.filter((item) => store.hasMenuPermission(item.permission)),
 )
-const currentMenuItem = computed(() =>
-  menuRegistry.find(
-    (item) => route.path === item.path || route.path.startsWith(`${item.path}/`),
-  ),
-)
 const themeToggleLabel = computed(() => (isDark.value ? '切换浅色' : '切换深色'))
 
 watch(
   () => route.fullPath,
   () => {
     showCompactNav.value = false
+    showNotifications.value = false
   },
 )
 
-watch([showCompactNav, showPasswordModal], ([isNavigationOpen, isModalOpen]) => {
-  document.body.style.overflow = isNavigationOpen || isModalOpen ? 'hidden' : ''
+watch([showCompactNav, showNotifications, showPasswordModal], ([isNavigationOpen, isNotificationsOpen, isModalOpen]) => {
+  document.body.style.overflow = isNavigationOpen || isNotificationsOpen || isModalOpen ? 'hidden' : ''
 })
 
 onUnmounted(() => {
@@ -124,6 +122,23 @@ function isMenuItemActive(path: string) {
 
 function closeCompactNav() {
   showCompactNav.value = false
+}
+
+function openNotifications() {
+  showNotifications.value = true
+  notificationError.value = ''
+}
+
+async function openNotification(notificationId: number, taskId?: number) {
+  notificationError.value = ''
+  const notification = store.notifications.find((item) => item.id === notificationId)
+  try {
+    if (notification && !notification.read) await store.markNotificationRead(notificationId)
+    showNotifications.value = false
+    if (taskId) await router.push({ path: '/tasks', query: { task: String(taskId) } })
+  } catch (error) {
+    notificationError.value = error instanceof Error ? error.message : '通知状态更新失败。'
+  }
 }
 
 function openPasswordModal() {
@@ -173,15 +188,81 @@ async function handleLogout() {
 
 <template>
   <div class="app-surface min-h-screen">
-    <aside class="app-sidebar fixed inset-y-0 left-0 z-40 hidden w-60 flex-col lg:flex">
-      <div class="flex h-16 items-center border-b border-[color:var(--border-soft)] px-5">
-        <img
-          :src="automationCollegeLogo"
-          alt="自动化科学与电气工程学院"
-          class="h-10 w-auto max-w-full object-contain"
-        >
-      </div>
+    <header class="app-topbar sticky top-0 z-40">
+      <div class="flex h-16 items-stretch">
+        <div class="hidden w-60 shrink-0 items-center px-5 lg:flex">
+          <img
+            :src="automationCollegeLogo"
+            alt="自动化科学与电气工程学院"
+            class="h-10 w-auto max-w-full object-contain"
+          >
+        </div>
 
+        <div class="flex min-w-0 flex-1 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          <div class="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              class="btn-secondary btn-action inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md lg:hidden"
+              aria-label="打开导航菜单"
+              aria-controls="compact-navigation"
+              :aria-expanded="showCompactNav"
+              @click="showCompactNav = true"
+            >
+              <Menu class="h-5 w-5" />
+            </button>
+            <div class="min-w-0">
+              <p class="truncate text-sm font-semibold text-[color:var(--text-primary)] sm:text-base">
+                学生工作新闻媒体中心工作台
+              </p>
+            </div>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-2">
+            <button
+              title="通知"
+              aria-label="打开通知"
+              class="btn-secondary btn-action relative inline-flex h-9 w-9 items-center justify-center rounded-md"
+              @click="openNotifications"
+            >
+              <BellDot class="h-[18px] w-[18px]" />
+              <span
+                v-if="store.unreadNotificationCount"
+                class="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] leading-4 text-white"
+              >{{ store.unreadNotificationCount > 9 ? '9+' : store.unreadNotificationCount }}</span>
+            </button>
+            <button
+              :title="themeToggleLabel"
+              :aria-label="themeToggleLabel"
+              class="btn-secondary btn-action inline-flex h-9 w-9 items-center justify-center rounded-md"
+              @click="toggleTheme"
+            >
+              <component
+                :is="isDark ? SunMedium : MoonStar"
+                class="h-[18px] w-[18px]"
+              />
+            </button>
+            <button
+              title="修改密码"
+              aria-label="修改密码"
+              class="btn-secondary btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
+              @click="openPasswordModal"
+            >
+              <KeyRound class="h-[18px] w-[18px]" />
+            </button>
+            <button
+              title="退出登录"
+              aria-label="退出登录"
+              class="btn-danger btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
+              @click="handleLogout"
+            >
+              <LogOut class="h-[18px] w-[18px]" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <aside class="app-sidebar fixed bottom-0 left-0 top-16 z-30 hidden w-60 flex-col lg:flex">
       <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4">
         <p class="app-text-soft px-3 pb-2 text-[11px] font-semibold tracking-[0.16em]">
           协同工作台
@@ -223,76 +304,13 @@ async function handleLogout() {
         </div>
         <div class="app-text-muted mt-3 flex items-center gap-2 border-t border-[color:var(--border-soft)] pt-3 text-xs">
           <BellDot class="h-4 w-4 text-amber-500 dark:text-amber-300" />
-          <span>当前待办</span>
-          <strong class="ml-auto text-[color:var(--text-primary)]">{{ store.todoTaskCount }}</strong>
+          <span>通知 / 待办</span>
+          <strong class="ml-auto text-[color:var(--text-primary)]">{{ store.unreadNotificationCount }} / {{ store.todoTaskCount }}</strong>
         </div>
       </div>
     </aside>
 
-    <div class="min-h-screen min-w-0 lg:pl-60">
-      <header class="app-topbar sticky top-0 z-30">
-        <div class="flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          <div class="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              class="btn-secondary btn-action inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md lg:hidden"
-              aria-label="打开导航菜单"
-              aria-controls="compact-navigation"
-              :aria-expanded="showCompactNav"
-              @click="showCompactNav = true"
-            >
-              <Menu class="h-5 w-5" />
-            </button>
-            <div class="min-w-0">
-              <p class="truncate text-base font-semibold text-[color:var(--text-primary)]">
-                {{ currentMenuItem?.label || '学生工作新闻媒体中心' }}
-              </p>
-              <p class="app-text-soft hidden truncate text-xs sm:block">
-                任务、工时与宣传归档协同管理
-              </p>
-            </div>
-          </div>
-
-          <div class="flex shrink-0 items-center gap-2">
-            <div class="mr-1 hidden text-right md:block">
-              <p class="text-sm font-medium text-[color:var(--text-primary)]">
-                {{ store.currentUser?.name }}
-              </p>
-              <p class="app-text-soft text-xs">
-                {{ store.roleLabel }}
-              </p>
-            </div>
-            <button
-              :title="themeToggleLabel"
-              :aria-label="themeToggleLabel"
-              class="btn-secondary btn-action inline-flex h-9 w-9 items-center justify-center rounded-md"
-              @click="toggleTheme"
-            >
-              <component
-                :is="isDark ? SunMedium : MoonStar"
-                class="h-[18px] w-[18px]"
-              />
-            </button>
-            <button
-              title="修改密码"
-              aria-label="修改密码"
-              class="btn-secondary btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
-              @click="openPasswordModal"
-            >
-              <KeyRound class="h-[18px] w-[18px]" />
-            </button>
-            <button
-              title="退出登录"
-              aria-label="退出登录"
-              class="btn-danger btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
-              @click="handleLogout"
-            >
-              <LogOut class="h-[18px] w-[18px]" />
-            </button>
-          </div>
-        </div>
-      </header>
-
+    <div class="min-h-[calc(100vh-4rem)] min-w-0 lg:pl-60">
       <main class="mx-auto min-h-[calc(100vh-64px)] w-full max-w-[1500px] px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
         <router-view />
       </main>
@@ -386,6 +404,73 @@ async function handleLogout() {
               退出登录
             </button>
           </div>
+        </div>
+      </aside>
+    </div>
+
+    <div
+      v-if="showNotifications"
+      class="fixed inset-0 z-[60] bg-slate-950/40"
+      @click.self="showNotifications = false"
+    >
+      <aside class="app-panel absolute inset-y-0 right-0 flex w-full max-w-md flex-col rounded-none shadow-2xl">
+        <header class="flex items-start justify-between gap-3 border-b border-[color:var(--border-soft)] px-4 py-4 sm:px-5">
+          <div>
+            <h2 class="font-semibold text-[color:var(--text-primary)]">
+              系统内通知
+            </h2>
+            <p class="app-text-muted mt-1 text-xs">
+              未读 {{ store.unreadNotificationCount }} 条 · 点击通知可进入相关任务
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn-secondary h-9 w-9 shrink-0 rounded-md"
+            aria-label="关闭通知"
+            @click="showNotifications = false"
+          >
+            <X class="mx-auto h-4 w-4" />
+          </button>
+        </header>
+        <p
+          v-if="notificationError"
+          class="m-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-200"
+          role="alert"
+        >
+          {{ notificationError }}
+        </p>
+        <div
+          v-if="store.notifications.length"
+          class="min-h-0 flex-1 overflow-y-auto p-3"
+        >
+          <button
+            v-for="notification in store.notifications"
+            :key="notification.id"
+            type="button"
+            class="mb-2 w-full rounded-lg border p-3 text-left transition"
+            :class="notification.read ? 'border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] opacity-75' : 'border-blue-300 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/25'"
+            @click="openNotification(notification.id, notification.taskId)"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <strong class="text-sm font-medium text-[color:var(--text-primary)]">{{ notification.title }}</strong>
+              <span
+                v-if="!notification.read"
+                class="mt-1 size-2 shrink-0 rounded-full bg-blue-500"
+              />
+            </div>
+            <p class="app-text-muted mt-1.5 text-xs leading-5">
+              {{ notification.message }}
+            </p>
+            <p class="app-text-soft mt-2 text-[11px]">
+              {{ notification.createdAt }}
+            </p>
+          </button>
+        </div>
+        <div
+          v-else
+          class="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-sm text-[color:var(--text-secondary)]"
+        >
+          当前没有系统内通知。
         </div>
       </aside>
     </div>

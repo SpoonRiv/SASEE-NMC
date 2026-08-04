@@ -69,11 +69,26 @@ public final class JsonUtil {
     }
 
     public static String quote(String raw) {
-        return "\"" + raw
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t") + "\"";
+        StringBuilder builder = new StringBuilder(raw.length() + 2).append('"');
+        for (int index = 0; index < raw.length(); index++) {
+            char character = raw.charAt(index);
+            switch (character) {
+                case '"' -> builder.append("\\\"");
+                case '\\' -> builder.append("\\\\");
+                case '\b' -> builder.append("\\b");
+                case '\f' -> builder.append("\\f");
+                case '\n' -> builder.append("\\n");
+                case '\r' -> builder.append("\\r");
+                case '\t' -> builder.append("\\t");
+                default -> {
+                    if (character <= 0x1F) {
+                        builder.append(String.format("\\u%04X", (int) character));
+                    } else {
+                        builder.append(character);
+                    }
+                }
+            }
+        }
+        return builder.append('"').toString();
     }
 }

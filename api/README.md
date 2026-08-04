@@ -2,6 +2,15 @@
 
 当前后端使用 `JDK 21+` 自带的 `HttpServer` 实现零依赖 Java API，并通过本机 `sqlite3` 命令维护 `SQLite` 数据库，用于本地演示和前后端联调。
 
+后端开发以 [`docs/V1-业务规则.md`](../docs/V1-业务规则.md) 为验收基线。原始表格内容冲突时，优先级为：
+
+1. “关键问题确认”及“不同意见 / 最终规则”；
+2. “修改意见 / 补充说明”；
+3. 角色权限表勾选结果；
+4. 初始建议。
+
+因此，即使权限表中曾勾选主席/部长发布任务，V1 仍按 Q03 执行：主席或部长创建草稿，辅导员发布正式任务。
+
 ## 启动方式
 
 在项目根目录执行：
@@ -34,6 +43,11 @@ java -cp api/out org.sasee.nmc.MediaCenterApplication
 http://localhost:8080
 ```
 
+可以通过环境变量调整运行位置：
+
+- `SASEE_NMC_PORT`：服务端口，默认 `8080`
+- `SASEE_NMC_DB_PATH`：SQLite 文件路径，默认 `api/database/sqlite/media_center.db`
+
 如果需要配合前端本地演示，请再开一个终端，在项目根目录执行：
 
 ```bash
@@ -64,19 +78,13 @@ http://localhost:5173
 - 首次建库宣传日历：`api/database/seeds/calendar_entries.sql`
 - 当前成员、账号、组别关系已改为从 `SQLite` 读取，不再使用 `CSV`
 - 全新空库只在第一次启动时导入初始数据
-- 后续启动只同步表结构，已有成员、工作组和日历数据不会被删除或覆盖
-- 当前任务、成果和工时仍是后端内存演示数据，尚未纳入本次 SQLite 持久化范围
+- 后续启动只增量同步表结构，已有业务数据不会被删除或覆盖
+- 当前已实现的活动、任务、参与人、进度、工时、归档和操作审计均保存在 SQLite 中，后端重启后仍会保留
+- 成果历史版本、两级审核及辅导员可选确认、系统通知、申诉修订、权重配置和加权结果均持续保存，并通过增量迁移加入已有数据库
 
-### 仅限开发测试的清库
+### 数据维护原则
 
-正常使用不需要、也不应重置数据库。只有需要重新验证首次安装流程时，开发人员才能执行：
-
-```bash
-npm run api:reset-test-db -- --confirm-test-reset
-npm run api:start
-```
-
-该命令会先把当前数据库备份到 `api/database/backups/`，再删除测试数据库；请勿在正式业务环境使用。
+默认维护库会持续保留并做增量升级，日常使用和版本更新都不需要清库。首次安装流程与业务回归统一使用 `npm run api:smoke-v1` 创建隔离的临时数据库验证，不连接默认维护库。
 
 ## 已实现接口
 
@@ -85,25 +93,56 @@ npm run api:start
 - `GET /api/dashboard/bootstrap`
 - `GET /api/organizations/tree`
 - `GET /api/activities`
+- `POST /api/activities`
+- `PATCH /api/activities/{id}`
 - `GET /api/calendar`
+- `PATCH /api/calendar/{id}`（辅导员、主席或部长维护预计发布日期，与任务联动）
 - `GET /api/tasks`
-- `POST /api/tasks/publish`（发布任务并同步生成只读宣传日历条目）
+- `POST /api/tasks/drafts`（主席或部长创建草稿）
+- `POST /api/tasks/{id}/publish`（辅导员发布草稿并同步宣传日历）
+- `PATCH /api/tasks/{id}/assignment`
 - `PATCH /api/tasks/{id}/status`
-- `PATCH /api/users/{id}/permissions`（辅导员配置学生菜单权限）
+- `POST /api/tasks/{id}/submissions`（新增成果版本）
+- `PATCH /api/submissions/{id}/review`（部长初审、另一主席部长复审、辅导员可选意见）
+- `POST /api/tasks/{id}/archive`
+- `POST /api/tasks/{id}/reopen`
+- `PATCH /api/roles/{role}/permissions`（辅导员按身份统一配置菜单权限）
+- `POST /api/workhours`
 - `GET /api/workhours`
-- `PATCH /api/workhours/{id}`
 - `PATCH /api/workhours/{id}/review`
+- `PATCH /api/workhours/{id}/emergency-edit`
+- `GET /api/workhour-appeals`
+- `POST /api/workhours/{id}/appeals`
+- `PATCH /api/workhour-appeals/{id}/review`
+- `GET /api/notifications`
+- `PATCH /api/notifications/{id}/read`
 - `GET /api/settings/workflow-states`
 - `GET /api/reports/summary`
+
+所有写接口都会在后端校验操作者身份、业务范围和当前流程节点。当前 Demo 由请求中的 `operatorId` 标识操作者，正式部署前仍需接入服务端会话或统一身份认证。
+
+## 已落地的 V1 闭环
+
+当前 Demo 已接入成果版本、两名不同主席部长的两级审核、辅导员非阻塞可选意见、任务与宣传日历联动、六类关键通知、工时申诉修订、紧急代改 50/50 计入、任务级绩效权重和归档门禁。
+
+当前未定的业务参数仅剩申诉办理时限与全局权重制度。V1 先沿用工时审核角色处理申诉，任务权重默认为中性值 `1.0`，创建草稿时可在 `0.1–10` 之间调整。
+
+## V1 冒烟测试
+
+```bash
+npm run api:smoke-v1
+```
+
+测试会在随机端口启动后端并创建临时 SQLite 数据库，覆盖 7 个真实账号登录、草稿与辅导员正式发布、分组分人、成果版本与两级审核、日历联动、六类通知、工时与申诉、50/50 和加权绩效、归档门禁及重启持久性，不会连接或修改日常数据库。
 
 ## 后续迁移建议
 
 - 本地或学校服务器可以恢复到 `Spring Boot + MySQL` 正式实现。
 - 当前 `SQLite` 的表结构可以直接迁移到正式数据库，优先迁移 `users`、`work_groups`、`managed_groups`、`user_groups`。
 - 当前 `api/src/main/java/org/sasee/nmc/service/MediaCenterService.java` 中的数据结构和接口字段可以继续迁移到正式后端。
-- 前端已优先通过 `/api` 读取和修改数据，同时保留本地演示数据作为后端不可用时的降级方案。
-- 宣传日历仅提供共享查询；日历数据只能由“发布任务”业务入口生成。
-- 本地烟测可通过 `SASEE_NMC_DB_PATH=/tmp/media_center.db npm run api:start` 使用临时数据库，避免改动日常数据库。
+- 前端读取失败时可展示本地演示数据；写入失败会明确报错，不会把本地演示数据伪装成真实成功。
+- 宣传日历只能由“发布任务”业务入口生成，但辅导员、主席或部长应能在不产生重复数据的前提下修改预计发布日期。
+- 临时联调可同时设置 `SASEE_NMC_DB_PATH` 和 `SASEE_NMC_PORT`，避免改动日常数据库或占用默认端口。
 
 ## 常见问题
 

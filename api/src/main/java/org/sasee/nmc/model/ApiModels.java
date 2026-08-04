@@ -59,10 +59,19 @@ public final class ApiModels {
     ) {
     }
 
+    public record TaskParticipant(
+        Long userId,
+        String userName,
+        String division,
+        boolean isPrimary
+    ) {
+    }
+
     public record Task(
         Long id,
         Long activityId,
         String taskName,
+        String description,
         String taskType,
         String groupName,
         String assigneeName,
@@ -71,8 +80,47 @@ public final class ApiModels {
         String deadline,
         boolean needWorkHour,
         String priority,
+        double performanceWeight,
         String archiveLink,
-        String archiveTitle
+        String archiveTitle,
+        String publicationStatus,
+        List<TaskParticipant> participants,
+        String reviewStage,
+        String createdByName,
+        String reopenReason,
+        String updatedAt
+    ) {
+    }
+
+    public record SubmissionReview(
+        Long id,
+        String stage,
+        Long reviewerId,
+        String reviewerName,
+        String decision,
+        String comment,
+        String reviewedAt
+    ) {
+    }
+
+    public record Submission(
+        Long id,
+        Long taskId,
+        String submitterName,
+        String type,
+        String submittedAt,
+        String status,
+        String fileName,
+        int versionNo,
+        String link,
+        String reviewStage,
+        String reviewComment,
+        String reviewedBy,
+        String counselorDecision,
+        String counselorComment,
+        String counselorReviewedBy,
+        String counselorReviewedAt,
+        List<SubmissionReview> reviews
     ) {
     }
 
@@ -92,17 +140,6 @@ public final class ApiModels {
     ) {
     }
 
-    public record Submission(
-        Long id,
-        Long taskId,
-        String submitterName,
-        String type,
-        String submittedAt,
-        String status,
-        String fileName
-    ) {
-    }
-
     public record WorkHour(
         Long id,
         Long taskId,
@@ -110,7 +147,41 @@ public final class ApiModels {
         double hours,
         String workDate,
         String reviewStatus,
-        String reviewComment
+        String reviewComment,
+        String description,
+        String editedBy,
+        String editReason,
+        double creditedHours,
+        double editorCreditedHours
+    ) {
+    }
+
+    public record WorkHourAppeal(
+        Long id,
+        Long workHourId,
+        Long taskId,
+        Long applicantId,
+        String applicantName,
+        double originalHours,
+        double requestedHours,
+        String reason,
+        String status,
+        String reviewComment,
+        String reviewedBy,
+        String createdAt,
+        String reviewedAt
+    ) {
+    }
+
+    public record Notification(
+        Long id,
+        Long userId,
+        Long taskId,
+        String type,
+        String title,
+        String message,
+        boolean read,
+        String createdAt
     ) {
     }
 
@@ -131,14 +202,41 @@ public final class ApiModels {
     public record OrganizationPayload(
         List<OrganizationSummary> organizations,
         List<WorkGroup> workGroups,
-        List<RoleMatrixRow> roleMatrix
+        List<RoleMatrixRow> roleMatrix,
+        List<RolePermission> rolePermissions
     ) {
+    }
+
+    public record RolePermission(String role, List<String> menuPermissions) {
     }
 
     public record RoleMatrixRow(String role, String post, String scope, String actions) {
     }
 
-    public record ReportsPayload(List<ReportItem> taskStatusBoard, List<ReportItem> groupWorkload) {
+    public record BusinessMetrics(
+        double completionRate,
+        int overdueTasks,
+        double effectiveHours,
+        double resultPassRate,
+        double archiveRate
+    ) {
+    }
+
+    public record PerformanceItem(
+        Long userId,
+        String userName,
+        double effectiveHours,
+        double weightedPerformance,
+        int taskCount
+    ) {
+    }
+
+    public record ReportsPayload(
+        List<ReportItem> taskStatusBoard,
+        List<ReportItem> groupWorkload,
+        BusinessMetrics businessMetrics,
+        List<PerformanceItem> performanceItems
+    ) {
     }
 
     public record BootstrapPayload(
@@ -149,11 +247,13 @@ public final class ApiModels {
         List<Task> tasks,
         List<Submission> submissions,
         List<WorkHour> workHours,
+        List<WorkHourAppeal> workHourAppeals,
         List<WorkGroup> workGroups,
         List<WorkflowState> workflowStates,
         DashboardOverview dashboard,
         OrganizationPayload organization,
-        ReportsPayload reports
+        ReportsPayload reports,
+        List<Notification> notifications
     ) {
     }
 

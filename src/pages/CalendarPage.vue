@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RotateCcw, Search } from '@lucide/vue'
+import { Check, Pencil, RotateCcw, Search, X } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
@@ -10,6 +10,13 @@ const store = useAppStore()
 const keyword = ref('')
 const month = ref('')
 const status = ref<TaskStatus | ''>('')
+const editingEntryId = ref<number | null>(null)
+const publishDateDraft = ref('')
+const saving = ref(false)
+const editError = ref('')
+const canManageCalendar = computed(() =>
+  store.currentUser?.role === 'COUNSELOR' || store.currentUser?.role === 'MINISTER',
+)
 
 const statusOptions = computed<TaskStatus[]>(() => {
   const values = new Set<TaskStatus>(store.workflowStates.map((item) => item.code))
@@ -49,6 +56,35 @@ function resetFilters() {
   month.value = ''
   status.value = ''
 }
+
+function startEdit(entry: CalendarEntry) {
+  editingEntryId.value = entry.id
+  publishDateDraft.value = entry.publishDate
+  editError.value = ''
+}
+
+function cancelEdit() {
+  editingEntryId.value = null
+  publishDateDraft.value = ''
+  editError.value = ''
+}
+
+async function savePublishDate(entryId: number) {
+  if (!publishDateDraft.value) {
+    editError.value = '请选择预计发布日期。'
+    return
+  }
+  saving.value = true
+  editError.value = ''
+  try {
+    await store.updateCalendarPublishDate(entryId, publishDateDraft.value)
+    cancelEdit()
+  } catch (error) {
+    editError.value = error instanceof Error ? error.message : '日期更新失败。'
+  } finally {
+    saving.value = false
+  }
+}
 </script>
 
 <template>
@@ -56,7 +92,7 @@ function resetFilters() {
     <PageHeader
       eyebrow="宣传协同"
       title="宣传日历"
-      subtitle="面向所有成员的共享只读日程，统一查看宣传任务的发布时间与当前进度。"
+      :subtitle="canManageCalendar ? '辅导员、主席和部长查看全部排期，并可维护预计发布日期。' : '统一查看全部宣传任务的发布时间与当前进度。'"
     >
       <template #actions>
         <span class="app-tag inline-flex h-8 items-center rounded-md px-3 text-xs font-medium">
@@ -135,7 +171,7 @@ function resetFilters() {
 
       <div
         v-if="calendarRows.length"
-        class="grid gap-3 p-3 md:hidden"
+        class="grid gap-3 p-3 xl:hidden"
       >
         <article
           v-for="row in calendarRows"
@@ -183,12 +219,53 @@ function resetFilters() {
               </dd>
             </div>
           </dl>
+          <div
+            v-if="canManageCalendar"
+            class="mt-3 border-t border-[color:var(--border-soft)] pt-3"
+          >
+            <div
+              v-if="editingEntryId === row.id"
+              class="flex flex-wrap gap-2"
+            >
+              <input
+                v-model="publishDateDraft"
+                type="date"
+                class="app-input h-9 min-w-0 flex-1 px-3 text-xs"
+              >
+              <button
+                type="button"
+                class="btn-success h-9 w-9 rounded-md"
+                :disabled="saving"
+                aria-label="保存日期"
+                @click="savePublishDate(row.id)"
+              >
+                <Check class="mx-auto h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                class="btn-secondary h-9 w-9 rounded-md"
+                :disabled="saving"
+                aria-label="取消编辑"
+                @click="cancelEdit"
+              >
+                <X class="mx-auto h-4 w-4" />
+              </button>
+            </div>
+            <button
+              v-else
+              type="button"
+              class="btn-secondary inline-flex h-9 w-full items-center justify-center gap-2 rounded-md text-xs"
+              @click="startEdit(row)"
+            >
+              <Pencil class="h-3.5 w-3.5" />编辑预计发布日期
+            </button>
+          </div>
         </article>
       </div>
 
       <div
         v-if="calendarRows.length"
-        class="hidden overflow-x-auto md:block"
+        class="hidden overflow-x-auto xl:block"
       >
         <table class="app-table min-w-[920px] text-sm">
           <thead>
@@ -210,6 +287,12 @@ function resetFilters() {
               <th class="w-[132px]">
                 当前阶段
               </th>
+              <th
+                v-if="canManageCalendar"
+                class="w-[210px]"
+              >
+                维护日期
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -229,6 +312,44 @@ function resetFilters() {
               <td>{{ row.assigneeName }}</td>
               <td>
                 <StatusChip :label="row.status" />
+              </td>
+              <td v-if="canManageCalendar">
+                <div
+                  v-if="editingEntryId === row.id"
+                  class="flex items-center gap-1.5"
+                >
+                  <input
+                    v-model="publishDateDraft"
+                    type="date"
+                    class="app-input h-8 min-w-[132px] px-2 text-xs"
+                  >
+                  <button
+                    type="button"
+                    class="btn-success h-8 w-8 rounded-md"
+                    :disabled="saving"
+                    aria-label="保存日期"
+                    @click="savePublishDate(row.id)"
+                  >
+                    <Check class="mx-auto h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-secondary h-8 w-8 rounded-md"
+                    :disabled="saving"
+                    aria-label="取消编辑"
+                    @click="cancelEdit"
+                  >
+                    <X class="mx-auto h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <button
+                  v-else
+                  type="button"
+                  class="btn-secondary inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs"
+                  @click="startEdit(row)"
+                >
+                  <Pencil class="h-3.5 w-3.5" />编辑日期
+                </button>
               </td>
             </tr>
           </tbody>
@@ -254,6 +375,13 @@ function resetFilters() {
           重置筛选
         </button>
       </div>
+      <p
+        v-if="editError"
+        class="border-t border-[color:var(--border-soft)] bg-red-50 px-4 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-200"
+        role="alert"
+      >
+        {{ editError }}
+      </p>
     </section>
   </div>
 </template>
