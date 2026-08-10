@@ -66,14 +66,14 @@ async function handleLogin() {
             学生工作新闻媒体中心
           </h1>
           <p class="app-text-muted mt-3 max-w-lg text-sm leading-7">
-            将组织权限、宣传排期、任务执行、工时与归档统一到一套清晰的办公流程中。
+            将组织成员、宣传排期、任务执行、工作积分与归档统一到一套清晰的办公流程中。
           </p>
           <ul class="mt-7 grid gap-3 text-sm text-[color:var(--text-secondary)]">
             <li class="flex items-center gap-3">
               <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[color:var(--accent-soft)] text-[color:var(--accent)]">
                 <ShieldCheck class="h-[18px] w-[18px]" />
               </span>
-              按身份配置菜单与组织权限
+              管理组织成员与身份菜单
             </li>
             <li class="flex items-center gap-3">
               <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[color:var(--accent-soft)] text-[color:var(--accent)]">
@@ -85,7 +85,7 @@ async function handleLogin() {
               <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[color:var(--accent-soft)] text-[color:var(--accent)]">
                 <ListChecks class="h-[18px] w-[18px]" />
               </span>
-              任务进度、工时与归档闭环
+              任务进度、工作积分与归档闭环
             </li>
           </ul>
         </section>

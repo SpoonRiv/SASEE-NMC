@@ -21,6 +21,7 @@ import type {
   WorkHourRecord,
   WorkHourStatus,
 } from '@/types/domain'
+import { displayBusinessText } from '@/utils/display'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -34,10 +35,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const json = (await response.json()) as ApiEnvelope<T>
   if (!response.ok || !json.success) {
     const errorData = json.data as { message?: string } | undefined
-    throw new Error(errorData?.message || `请求失败：${response.status}`)
+    throw new Error(displayBusinessText(errorData?.message || `请求失败：${response.status}`))
   }
 
   return json.data
+}
+
+function responseFilename(response: Response) {
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const encodedMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  if (encodedMatch?.[1]) {
+    try {
+      return decodeURIComponent(encodedMatch[1])
+    } catch {
+      return encodedMatch[1]
+    }
+  }
+  const plainMatch = disposition.match(/filename="?([^";]+)"?/i)
+  return plainMatch?.[1]
 }
 
 export function fetchBootstrap() {
@@ -80,6 +95,16 @@ export function createDraftApi(input: PublishTaskInput, operatorId: number) {
   return request<PublishTaskResult>('/api/tasks/drafts', {
     method: 'POST',
     body: JSON.stringify(taskWritePayload(input, operatorId)),
+  })
+}
+
+export function createDraftBatchApi(input: PublishTaskInput, groupNames: string[], operatorId: number) {
+  return request<Task[]>('/api/tasks/drafts/batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...taskWritePayload({ ...input, groupName: '', participants: [] }, operatorId),
+      groupSpec: groupNames.join('|'),
+    }),
   })
 }
 
@@ -154,6 +179,26 @@ export function createWorkHourApi(
   })
 }
 
+export async function exportLeaderWorkPointsApi(operatorId: number) {
+  const response = await fetch(`/api/work-points/export?operatorId=${encodeURIComponent(operatorId)}`, {
+    headers: { Accept: 'text/csv' },
+  })
+  if (!response.ok) {
+    let message = `导出失败：${response.status}`
+    try {
+      const json = (await response.json()) as ApiEnvelope<{ message?: string }>
+      message = json.data?.message || message
+    } catch {
+      // 非 JSON 错误响应使用 HTTP 状态提示。
+    }
+    throw new Error(displayBusinessText(message))
+  }
+  return {
+    blob: await response.blob(),
+    filename: responseFilename(response),
+  }
+}
+
 export function createWorkHourAppealApi(
   recordId: number,
   requestedHours: number,
@@ -209,7 +254,7 @@ export function reviewWorkHourApi(recordId: number, status: WorkHourStatus, comm
   })
 }
 
-/** 紧急情况下由主席或部长代改，并由后端按 50/50 记录计入工时。 */
+/** 紧急情况下由主席或部长代改，并由后端按 50/50 记录计入工作积分。 */
 export function emergencyEditWorkHourApi(
   recordId: number,
   hours: number,

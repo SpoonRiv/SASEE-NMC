@@ -121,6 +121,12 @@ public class MediaCenterApplication {
                 sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getWorkHours()));
                 return;
             }
+            if (matches(method, path, "GET", "/api/work-points/export")) {
+                long operatorId = queryLong(exchange, "operatorId");
+                sendCsv(exchange, 200, "SASEE-NMC_工作积分.csv",
+                    mediaCenterService.exportManagedGroupWorkPoints(operatorId));
+                return;
+            }
             if (matches(method, path, "GET", "/api/workhour-appeals")) {
                 sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.getWorkHourAppeals()));
                 return;
@@ -162,6 +168,17 @@ public class MediaCenterApplication {
                     body.string("columnName"), body.string("status"), body.string("plannedPublishTime"),
                     body.string("actualPublishTime"), body.string("ownerName"), body.string("summary"),
                     body.longValue("operatorId")
+                )));
+                return;
+            }
+
+            if (matches(method, path, "POST", "/api/tasks/drafts/batch")) {
+                RequestBody body = requestBody(exchange);
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.createDraftBatch(
+                    body.longValue("activityId"), body.string("publishDate"), body.string("taskName"),
+                    body.string("description"), body.string("taskType"), body.string("groupSpec"),
+                    body.string("deadline"), body.booleanValue("needWorkHour", true), body.string("priority"),
+                    body.doubleValue("performanceWeight", 1.0), body.longValue("operatorId")
                 )));
                 return;
             }
@@ -359,6 +376,7 @@ public class MediaCenterApplication {
         headers.add("Access-Control-Allow-Origin", "*");
         headers.add("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
         headers.add("Access-Control-Allow-Headers", "Content-Type");
+        headers.add("Access-Control-Expose-Headers", "Content-Disposition");
         headers.add("Content-Type", "application/json; charset=UTF-8");
     }
 
@@ -420,6 +438,18 @@ public class MediaCenterApplication {
 
     private void sendJson(HttpExchange exchange, int statusCode, Object payload) throws IOException {
         byte[] bytes = JsonUtil.toJson(payload).getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(statusCode, bytes.length);
+        try (OutputStream outputStream = exchange.getResponseBody()) {
+            outputStream.write(bytes);
+        }
+    }
+
+    private void sendCsv(HttpExchange exchange, int statusCode, String filename, String csv) throws IOException {
+        Headers headers = exchange.getResponseHeaders();
+        headers.set("Content-Type", "text/csv; charset=UTF-8");
+        headers.set("Content-Disposition", "attachment; filename=\"SASEE-NMC_work-points.csv\"; filename*=UTF-8''"
+            + java.net.URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20"));
+        byte[] bytes = csv.getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(statusCode, bytes.length);
         try (OutputStream outputStream = exchange.getResponseBody()) {
             outputStream.write(bytes);

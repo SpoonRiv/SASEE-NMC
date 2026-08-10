@@ -52,7 +52,7 @@ import java.util.Set;
 /**
  * V1 零依赖 SQLite 业务服务。
  *
-     * <p>账号、日历以及 V1 的活动、任务、成果、工时、申诉、通知和审计记录均持续保存在 SQLite。
+ * <p>账号、日历以及 V1 的活动、任务、成果、工作积分、申诉、通知和审计记录均持续保存在 SQLite。
  * 初始业务样例只会在所有 V1 业务表均为空时插入，后续启动绝不覆盖已有记录。</p>
  */
 public class MediaCenterService {
@@ -88,8 +88,8 @@ public class MediaCenterService {
         new WorkflowState("待分配", "任务已创建，等待分配工作组和执行人"),
         new WorkflowState("进行中", "任务已分配，参与人正在推进"),
         new WorkflowState("审核修改中", "成果正在两级审核，或已退回等待参与人提交新版本"),
-        new WorkflowState("待填报工时", "任务执行已完成，等待所有参与人补齐并通过工时审核"),
-        new WorkflowState("待整理归档", "任务执行已完成且所需工时均已通过，等待主席或部长归档"),
+        new WorkflowState("待填报工时", "任务执行已完成，等待所有参与人补齐并通过工作积分审核"),
+        new WorkflowState("待整理归档", "任务执行已完成且所需工作积分均已通过，等待主席或部长归档"),
         new WorkflowState("已完成", "已填写正式发布链接并完成归档")
     );
     private final List<OrganizationSummary> organizations = List.of(
@@ -100,10 +100,10 @@ public class MediaCenterService {
         )
     );
     private final List<RoleMatrixRow> roleMatrix = List.of(
-        new RoleMatrixRow("辅导员", "学院老师", "全部组织、全部任务、全部工时", "正式发布、权限配置、进度监管、统计与重开"),
-        new RoleMatrixRow("主席部长", "副主席、部长、负责人", "本科学生会组织范围", "创建草稿、分组分人、工时审核、归档"),
+        new RoleMatrixRow("辅导员", "学院老师", "宣传需求、全部工作积分与统计", "登记需求、权限配置、工作积分审核与申诉"),
+        new RoleMatrixRow("主席部长", "副主席、部长、负责人", "本科学生会组织范围", "拆解需求、发布任务、维护日历、成果审核与归档"),
         new RoleMatrixRow("副部长", "各工作组副部长", "负责的工作组", "分配本组成员、进度跟进、本人参与任务"),
-        new RoleMatrixRow("成员", "本科学生会成员", "本人参与的任务", "更新进度、填报工时")
+        new RoleMatrixRow("成员", "本科学生会成员", "本人参与的任务", "更新进度、填报工作积分")
     );
 
     public MediaCenterService() {
@@ -332,6 +332,9 @@ public class MediaCenterService {
         if (counts.length != 4) {
             throw new IllegalStateException("人员名册导入统计结果格式无效。");
         }
+        // 名册覆盖会清理兼容表中的旧用户权限；立即恢复不可移除的身份权限，
+        // 避免必须等到下次服务启动后 user_menu_permissions 才重新对齐。
+        ensureMandatoryMenuPermissions();
         refreshIdentityData();
         return new PersonnelImportResult(
             workbook.rows().size(), Integer.parseInt(counts[1]), Integer.parseInt(counts[2]),
@@ -378,7 +381,7 @@ public class MediaCenterService {
     public synchronized CalendarEntry updateCalendarPublishDate(
         Long calendarEntryId, String publishDate, Long operatorId
     ) {
-        IdentityAccount operator = requireRole(operatorId, "COUNSELOR", "MINISTER");
+        IdentityAccount operator = requireRole(operatorId, "MINISTER");
         String taskIdValue = runScalarQuery(
             "SELECT COALESCE(task_id,0) FROM calendar_entries WHERE id=" + calendarEntryId + ";"
         );
@@ -389,6 +392,7 @@ public class MediaCenterService {
             throw new IllegalArgumentException("该日历记录尚未关联任务，不能单独修改。");
         }
         long taskId = Long.parseLong(taskIdValue);
+        requireOrganizationScope(operator, taskContext(taskId).organization());
         String normalizedDate = activityDate(publishDate, "预计发布日期", true);
         applySqlScript(transactionSql("""
             UPDATE tasks SET publish_date='%s',updated_at=CURRENT_TIMESTAMP WHERE id=%d;
@@ -489,6 +493,67 @@ public class MediaCenterService {
         )).toList();
     }
 
+    /**
+     * 导出组长负责的全部工作组中，当前仍在册成员的工作积分。
+     *
+     * <p>组员范围以 ACTIVE CORE_MEMBER 与 user_groups 的当前关系为准；积分仅统计对应工作组任务下
+     * 该成员本人的记录。审核通过记录按 credited_hours 计有效积分，不把代改人的
+     * editor_credited_hours 计入组员。</p>
+     */
+    public String exportManagedGroupWorkPoints(Long operatorId) {
+        IdentityAccount operator = requireRole(operatorId, "LEADER");
+        String managedGroupCount = runScalarQuery("""
+            SELECT COUNT(*) FROM managed_groups mg
+            JOIN work_groups g ON g.name=mg.group_name
+            WHERE mg.user_id=%d;
+            """.formatted(operator.id()));
+        if ("0".equals(managedGroupCount)) {
+            throw new IllegalArgumentException("当前组长尚未配置负责的工作组，无法导出工作积分。");
+        }
+
+        String sql = """
+            WITH managed(group_id,group_name,sort_order) AS (
+                SELECT g.id,g.name,mg.sort_order
+                FROM managed_groups mg
+                JOIN work_groups g ON g.name=mg.group_name
+                WHERE mg.user_id=%d
+            ),
+            current_members AS (
+                SELECT managed.group_id,managed.group_name,managed.sort_order,
+                       u.id AS user_id,u.volunteer_no,u.name,u.student_no,u.organization,u.post_name
+                FROM managed
+                JOIN user_groups ug ON ug.group_id=managed.group_id
+                JOIN users u ON u.id=ug.user_id
+                WHERE u.status='ACTIVE' AND u.role='CORE_MEMBER'
+            )
+            SELECT cm.group_name,cm.volunteer_no,cm.user_id,cm.name,cm.student_no,cm.organization,cm.post_name,
+                   COALESCE(SUM(w.hours),0),
+                   COALESCE(SUM(CASE WHEN w.review_status='已通过' THEN w.credited_hours ELSE 0 END),0),
+                   COALESCE(SUM(CASE WHEN w.review_status='待审核' THEN w.hours ELSE 0 END),0),
+                   COALESCE(SUM(CASE WHEN w.review_status='已驳回' THEN w.hours ELSE 0 END),0),
+                   COUNT(w.id),COUNT(DISTINCT w.task_id)
+            FROM current_members cm
+            LEFT JOIN tasks t ON t.group_id=cm.group_id
+            LEFT JOIN work_hours w ON w.task_id=t.id AND w.user_id=cm.user_id
+            GROUP BY cm.group_id,cm.group_name,cm.sort_order,cm.user_id,cm.volunteer_no,cm.name,
+                     cm.student_no,cm.organization,cm.post_name
+            ORDER BY cm.sort_order,cm.group_name,cm.student_no,cm.user_id;
+            """.formatted(operator.id());
+
+        StringBuilder csv = new StringBuilder("\uFEFF");
+        appendCsvRow(csv, "工作组", "志愿者编号", "姓名", "学号/工号", "组织", "岗位",
+            "累计填报工作积分", "累计有效工作积分", "待审核工作积分", "已驳回工作积分", "记录数", "参与任务数");
+        for (String line : runQuery(sql)) {
+            String[] columns = line.split("\\t", -1);
+            appendCsvRow(csv,
+                columns[0], columns[1], columns[3], columns[4], columns[5], columns[6],
+                csvDecimal(columns[7]), csvDecimal(columns[8]), csvDecimal(columns[9]), csvDecimal(columns[10]),
+                columns[11], columns[12]
+            );
+        }
+        return csv.toString();
+    }
+
     public List<WorkHourAppeal> getWorkHourAppeals() {
         String sql = """
             SELECT a.id, a.work_hour_id, w.task_id, a.applicant_id, applicant.name,
@@ -572,7 +637,16 @@ public class MediaCenterService {
         IdentityAccount operator = requireRole(operatorId, "COUNSELOR", "MINISTER");
         String targetOrganization = requiredValue(organization, "所属组织");
         requireOrganizationScope(operator, targetOrganization);
-        IdentityAccount owner = findIdentityAccountByName(requiredValue(ownerName, "负责人"));
+        boolean counselorRequest = "COUNSELOR".equals(operator.role());
+        if (counselorRequest && !safeTrim(actualPublishTime).isEmpty()) {
+            throw new SecurityException("需求方不能填写实际发布日期。");
+        }
+        if (counselorRequest && !safeTrim(ownerName).isEmpty() && !operator.name().equals(safeTrim(ownerName))) {
+            throw new SecurityException("辅导员登记宣传需求时，需求方只能填写本人。");
+        }
+        IdentityAccount owner = counselorRequest
+            ? operator
+            : findIdentityAccountByName(requiredValue(ownerName, "负责人"));
         if (!targetOrganization.equals(owner.organization()) && !"COUNSELOR".equals(owner.role())) {
             throw new IllegalArgumentException("负责人不在该活动的组织范围内。");
         }
@@ -586,7 +660,8 @@ public class MediaCenterService {
             ) VALUES (%d, '%s', '%s', '%s', '%s', %s, %s, %d, '%s', %d, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
             """.formatted(
             id, escapeSql(requiredValue(title, "活动名称")), escapeSql(targetOrganization),
-            escapeSql(requiredValue(columnName, "所属栏目")), escapeSql(defaultValue(status, "筹备中")),
+            escapeSql(requiredValue(columnName, "所属栏目")),
+            escapeSql(counselorRequest ? "待处理" : defaultValue(status, "筹备中")),
             nullableSql(plannedPublishDate), nullableSql(actualPublishDate), owner.id(), escapeSql(safeTrim(summary)), operator.id()
         )));
         return findActivity(id);
@@ -599,13 +674,22 @@ public class MediaCenterService {
         Activity current = findActivity(activityId);
         IdentityAccount operator = requireRole(operatorId, "COUNSELOR", "MINISTER");
         requireOrganizationScope(operator, current.organization());
+        boolean counselorRequest = "COUNSELOR".equals(operator.role());
+        if (counselorRequest) {
+            String createdBy = runScalarQuery("SELECT created_by FROM activities WHERE id=" + activityId + ";");
+            if (createdBy.isEmpty() || Long.parseLong(createdBy) != operator.id()) {
+                throw new SecurityException("辅导员只能修改本人发起的宣传需求。");
+            }
+        }
         String targetOrganization = defaultValue(organization, current.organization());
         requireOrganizationScope(operator, targetOrganization);
-        IdentityAccount owner = findIdentityAccountByName(defaultValue(ownerName, current.ownerName()));
+        IdentityAccount owner = counselorRequest
+            ? findIdentityAccountByName(current.ownerName())
+            : findIdentityAccountByName(defaultValue(ownerName, current.ownerName()));
         String plannedPublishDate = activityDate(
             defaultValue(plannedPublishTime, current.plannedPublishTime()), "计划发布日期", true
         );
-        String actualPublishDate = activityDate(
+        String actualPublishDate = counselorRequest ? current.actualPublishTime() : activityDate(
             defaultValue(actualPublishTime, current.actualPublishTime()), "实际发布日期", false
         );
         applySqlScript(transactionSql("""
@@ -614,13 +698,15 @@ public class MediaCenterService {
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = %d;
             UPDATE calendar_entries SET activity_title = '%s', updated_by = '%s', updated_at = '%s'
-            WHERE task_id IN (SELECT id FROM tasks WHERE activity_id = %d);
+            WHERE task_id IN (SELECT id FROM tasks WHERE activity_id = %d) AND %d = 0;
             """.formatted(
             escapeSql(defaultValue(title, current.title())), escapeSql(targetOrganization),
-            escapeSql(defaultValue(columnName, current.columnName())), escapeSql(defaultValue(status, current.status())),
+            escapeSql(defaultValue(columnName, current.columnName())),
+            escapeSql(counselorRequest ? current.status() : defaultValue(status, current.status())),
             nullableSql(plannedPublishDate), nullableSql(actualPublishDate), owner.id(),
             escapeSql(defaultValue(summary, current.summary())), activityId,
-            escapeSql(defaultValue(title, current.title())), escapeSql(operator.name()), escapeSql(currentTimestamp()), activityId
+            escapeSql(defaultValue(title, current.title())), escapeSql(operator.name()), escapeSql(currentTimestamp()), activityId,
+            counselorRequest ? 1 : 0
         )));
         return findActivity(activityId);
     }
@@ -637,18 +723,87 @@ public class MediaCenterService {
             primaryAssigneeId, deadline, needWorkHour, priority, performanceWeight, operator);
     }
 
+    /**
+     * 为多个工作组原子创建相互独立的任务草稿。
+     *
+     * <p>批量草稿不预设参与人或主要负责人，后续可分别分配、发布和推进各组子任务。</p>
+     */
+    public synchronized List<Task> createDraftBatch(
+        Long activityId, String publishDate, String taskName, String description, String taskType, String groupSpec,
+        String deadline, boolean needWorkHour, String priority, double performanceWeight, Long operatorId
+    ) {
+        IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
+        Activity activity = findActivity(activityId);
+        requireOrganizationScope(operator, activity.organization());
+
+        String normalizedTaskName = requiredValue(taskName, "任务名称");
+        String normalizedDescription = requiredValue(description, "任务内容");
+        String normalizedTaskType = requiredValue(taskType, "任务类型");
+        String normalizedPublishDate = activityDate(publishDate, "预计发布时间", true);
+        String normalizedDeadline = deadlineDateTime(deadline, "截止时间");
+        String normalizedPriority = defaultValue(priority, "中");
+        validatePerformanceWeight(performanceWeight);
+
+        Set<String> uniqueGroupNames = new LinkedHashSet<>();
+        for (String groupName : splitPipeValues(groupSpec)) {
+            String normalizedGroupName = safeTrim(groupName);
+            if (!normalizedGroupName.isEmpty()) {
+                uniqueGroupNames.add(normalizedGroupName);
+            }
+        }
+        if (uniqueGroupNames.size() < 2) {
+            throw new IllegalArgumentException("批量创建草稿至少需要两个不同的工作组。");
+        }
+
+        List<WorkGroup> groups = new ArrayList<>();
+        for (String groupName : uniqueGroupNames) {
+            WorkGroup group = findWorkGroup(groupName);
+            if (!activity.organization().equals(group.organization())) {
+                throw new IllegalArgumentException("工作组必须与任务所属活动属于同一组织。");
+            }
+            groups.add(group);
+        }
+
+        long firstId = nextId("tasks", 200);
+        List<Long> taskIds = new ArrayList<>();
+        StringBuilder inserts = new StringBuilder();
+        for (int index = 0; index < groups.size(); index++) {
+            long taskId = firstId + index;
+            WorkGroup group = groups.get(index);
+            taskIds.add(taskId);
+            inserts.append("""
+                INSERT INTO tasks (
+                    id, activity_id, task_name, description, task_type, group_id, status, publication_status,
+                    publish_date, deadline, need_work_hour, priority, performance_weight, review_stage,
+                    created_by, primary_assignee_id, created_at, updated_at
+                ) VALUES (%d, %d, '%s', '%s', '%s', %d, '待分配', '草稿', '%s', '%s', %d, '%s', %s,
+                    '待提交', %d, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+                %s
+                """.formatted(
+                taskId, activity.id(), escapeSql(normalizedTaskName), escapeSql(normalizedDescription),
+                escapeSql(normalizedTaskType), group.id(), escapeSql(normalizedPublishDate),
+                escapeSql(normalizedDeadline), needWorkHour ? 1 : 0, escapeSql(normalizedPriority),
+                decimal(performanceWeight), operator.id(),
+                auditSql(taskId, operator.id(), "创建草稿", normalizedTaskName)
+            ));
+        }
+        applySqlScript(transactionSql(inserts.toString()));
+        return taskIds.stream().map(this::findTask).toList();
+    }
+
     public synchronized PublishTaskResult publishTask(
         Long activityId, String publishDate, String taskName, String description, String taskType,
         String groupName, String participantSpec, Long primaryAssigneeId, String assigneeName,
         String deadline, boolean needWorkHour, String priority, double performanceWeight, Long operatorId
     ) {
-        requireRoleWithPermission(operatorId, "PUBLISH_TASK", "COUNSELOR");
-        throw new IllegalArgumentException("辅导员不能在新任务中分配具体执行人；请由主席或部长创建并分配草稿后，再由辅导员正式发布。");
+        requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
+        throw new IllegalArgumentException("正式任务必须先创建并完成草稿分配，再由主席或部长发布草稿。");
     }
 
     public synchronized PublishTaskResult publishDraft(Long taskId, String publishDate, Long operatorId) {
-        IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "COUNSELOR");
+        IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
         Task task = findTask(taskId);
+        requireOrganizationScope(operator, taskContext(taskId).organization());
         if ("已发布".equals(task.publicationStatus())) {
             throw new IllegalArgumentException("该任务已经正式发布。");
         }
@@ -662,14 +817,15 @@ public class MediaCenterService {
             UPDATE tasks SET publication_status = '已发布', publish_date = '%s', status = '进行中', updated_at = CURRENT_TIMESTAMP WHERE id = %d;
             %s
             %s
-            """.formatted(escapeSql(date), taskId, calendarInsertSql(taskId, date, operator), auditSql(taskId, operator.id(), "正式发布", "辅导员发布草稿"))));
+            """.formatted(escapeSql(date), taskId, calendarInsertSql(taskId, date, operator), auditSql(taskId, operator.id(), "正式发布", "主席或部长发布草稿"))));
         notifyTaskParticipants(taskId, "TASK_PUBLISHED", "任务已正式发布", task.taskName());
         return new PublishTaskResult(findTask(taskId), findCalendarEntryByTaskId(taskId));
     }
 
     public synchronized Task assignTaskGroup(Long taskId, String groupName, Long operatorId) {
-        IdentityAccount operator = requireRole(operatorId, "COUNSELOR", "MINISTER");
+        IdentityAccount operator = requireRole(operatorId, "MINISTER");
         TaskContext context = taskContext(taskId);
+        requireOrganizationScope(operator, context.organization());
         requireAssignmentEditable(context);
         WorkGroup group = findWorkGroup(requiredValue(groupName, "工作组"));
         if (!context.organization().equals(group.organization())) {
@@ -683,19 +839,14 @@ public class MediaCenterService {
         return findTask(taskId);
     }
 
-    /** 主席部长可原子更新任意工作组和参与人；辅导员只改组；组长只改本组参与人。 */
+    /** 主席部长可原子更新本组织工作组和参与人；组长只改本组参与人。 */
     public synchronized Task updateTaskAssignment(
         Long taskId, String groupName, String participantSpec, Long primaryAssigneeId, Long operatorId
     ) {
-        IdentityAccount operator = requireRole(operatorId, "COUNSELOR", "MINISTER", "LEADER");
+        IdentityAccount operator = requireRole(operatorId, "MINISTER", "LEADER");
         TaskContext current = taskContext(taskId);
+        requireOrganizationScope(operator, current.organization());
         requireAssignmentEditable(current);
-        if ("COUNSELOR".equals(operator.role())) {
-            if (!safeTrim(participantSpec).isEmpty() || (primaryAssigneeId != null && primaryAssigneeId > 0)) {
-                throw new SecurityException("辅导员只能调整工作组，不能变更参与人。");
-            }
-            return assignTaskGroup(taskId, groupName, operatorId);
-        }
         if ("LEADER".equals(operator.role())) {
             if (!safeTrim(groupName).isEmpty() && !current.groupName().equals(safeTrim(groupName))) {
                 throw new SecurityException("组长不能更换任务所属工作组。");
@@ -813,7 +964,7 @@ public class MediaCenterService {
     public synchronized Submission reviewSubmission(
         Long submissionId, String decision, String comment, Long operatorId
     ) {
-        IdentityAccount operator = findIdentityAccount(operatorId);
+        IdentityAccount operator = requireRole(operatorId, "MINISTER");
         Submission submission = findSubmission(submissionId);
         TaskContext context = taskContext(submission.taskId());
         int latestVersion = Integer.parseInt(runScalarQuery(
@@ -822,10 +973,6 @@ public class MediaCenterService {
         if (submission.versionNo() != latestVersion) {
             throw new IllegalArgumentException("旧版本成果只能查看，不能继续审核。");
         }
-        if ("COUNSELOR".equals(operator.role())) {
-            return reviewSubmissionByCounselor(submission, context, decision, comment, operator);
-        }
-
         String stage = submission.reviewStage();
         if (!Objects.equals(stage, context.reviewStage())) {
             throw new IllegalArgumentException("成果版本与任务审核阶段不一致，请刷新后重试。");
@@ -877,55 +1024,6 @@ public class MediaCenterService {
         return findSubmission(submissionId);
     }
 
-    private Submission reviewSubmissionByCounselor(
-        Submission submission, TaskContext context, String decision, String comment, IdentityAccount operator
-    ) {
-        if (!"已通过".equals(submission.status()) || !"已通过".equals(context.reviewStage())) {
-            throw new IllegalArgumentException("辅导员只能对二审默认通过的最新成果进行可选确认。");
-        }
-        if (!"未操作".equals(submission.counselorDecision())) {
-            throw new IllegalArgumentException("辅导员可选决定只能提交一次。");
-        }
-        String normalized = normalizeCounselorDecision(decision);
-        if ("不通过".equals(normalized) && safeTrim(comment).isEmpty()) {
-            throw new IllegalArgumentException("辅导员判定不通过时必须填写原因。");
-        }
-        if ("不通过".equals(normalized)) {
-            if (!"0".equals(runScalarQuery("SELECT COUNT(*) FROM work_hours WHERE task_id=" + submission.taskId() + ";"))
-                || "已完成".equals(context.status())) {
-                throw new IllegalArgumentException("成果已产生后续工时或归档记录，不能再判定不通过。");
-            }
-        }
-
-        String persistedDecision = "不通过".equals(normalized) ? "退回" : "通过";
-        String optionalStage = "辅导员" + normalized;
-        long reviewId = nextId("submission_reviews", 1000);
-        String resultSql = "不通过".equals(normalized)
-            ? "UPDATE submissions SET status='退回修改',review_stage='退回修改' WHERE id=" + submission.id() + ";\n"
-                + "UPDATE tasks SET status='审核修改中',review_stage='退回修改',updated_at=CURRENT_TIMESTAMP WHERE id="
-                + submission.taskId() + ";\n"
-            : "";
-        applySqlScript(transactionSql("""
-            INSERT INTO submission_reviews(id,submission_id,stage,reviewer_id,decision,comment)
-            VALUES(%d,%d,'%s',%d,'%s','%s');
-            UPDATE submissions SET counselor_decision='%s',counselor_comment='%s',counselor_reviewed_by=%d,
-                counselor_reviewed_at=CURRENT_TIMESTAMP WHERE id=%d;
-            %s
-            %s
-            """.formatted(
-            reviewId, submission.id(), escapeSql(optionalStage), operator.id(), escapeSql(persistedDecision),
-            escapeSql(safeTrim(comment)), escapeSql(normalized), escapeSql(safeTrim(comment)), operator.id(),
-            submission.id(), resultSql,
-            auditSql(submission.taskId(), operator.id(), "辅导员可选确认", normalized)
-        )));
-        if ("不通过".equals(normalized)) {
-            createNotification(submissionSubmitterId(submission.id()), submission.taskId(),
-                "RESULT_RETURNED", "辅导员判定成果不通过", safeTrim(comment));
-        }
-        syncCalendarProjection(submission.taskId(), operator.name());
-        return findSubmission(submission.id());
-    }
-
     public synchronized WorkHour submitWorkHour(
         Long taskId, String workDate, double hours, String description, Long operatorId
     ) {
@@ -933,13 +1031,13 @@ public class MediaCenterService {
         TaskContext context = taskContext(taskId);
         requirePublishedOpenTask(context);
         if (!hasPassedLatestSubmission(taskId)) {
-            throw new IllegalArgumentException("成果完成部长初审和另一名主席或部长复审后才能填报工时。");
+            throw new IllegalArgumentException("成果完成部长初审和另一名主席或部长复审后才能填报工作积分。");
         }
         if (!context.needWorkHour()) {
-            throw new IllegalArgumentException("该任务发布时已标记为无需填报工时。");
+            throw new IllegalArgumentException("该任务发布时已标记为无需填报工作积分。");
         }
         if (!isTaskParticipant(taskId, operator.id())) {
-            throw new SecurityException("只能为本人参与的任务填报工时。");
+            throw new SecurityException("只能为本人参与的任务填报工作积分。");
         }
         validateHours(hours);
         String normalizedWorkDate = activityDate(workDate, "工作日期", true);
@@ -948,7 +1046,7 @@ public class MediaCenterService {
         if (!existingRows.isEmpty()) {
             String[] existing = existingRows.getFirst().split("\t", -1);
             if (!"已驳回".equals(existing[1]) && !"退回修改".equals(existing[1])) {
-                throw new IllegalArgumentException("同一任务同一天已有待审核或已通过的工时记录。");
+                throw new IllegalArgumentException("同一任务同一天已有待审核或已通过的工作积分记录。");
             }
             long existingId = Long.parseLong(existing[0]);
             applySqlScript(transactionSql("""
@@ -959,8 +1057,8 @@ public class MediaCenterService {
                     updated_at=CURRENT_TIMESTAMP WHERE id=%d;
                 %s
                 """.formatted(decimal(hours), escapeSql(requiredValue(description, "工作说明")), decimal(hours),
-                existingId, taskId, auditSql(taskId, operator.id(), "重新提交工时", "工时=" + decimal(hours)))));
-            notifyHourReviewers(context, "WORKHOUR_REVIEW", "有工时重新提交审核", operator.name());
+                existingId, taskId, auditSql(taskId, operator.id(), "重新提交工作积分", "工作积分=" + decimal(hours)))));
+            notifyHourReviewers(context, "WORKHOUR_REVIEW", "有工作积分重新提交审核", operator.name());
             syncCalendarProjection(taskId, operator.name());
             return findWorkHour(existingId);
         }
@@ -975,8 +1073,8 @@ public class MediaCenterService {
             %s
             """.formatted(id, taskId, operator.id(), decimal(hours), escapeSql(normalizedWorkDate),
             escapeSql(requiredValue(description, "工作说明")), decimal(hours), taskId,
-            auditSql(taskId, operator.id(), "填报工时", "工时=" + decimal(hours)))));
-        notifyHourReviewers(context, "WORKHOUR_REVIEW", "有工时等待审核", operator.name());
+            auditSql(taskId, operator.id(), "填报工作积分", "工作积分=" + decimal(hours)))));
+        notifyHourReviewers(context, "WORKHOUR_REVIEW", "有工作积分等待审核", operator.name());
         syncCalendarProjection(taskId, operator.name());
         return findWorkHour(id);
     }
@@ -987,17 +1085,17 @@ public class MediaCenterService {
         TaskContext context = taskContext(row.taskId());
         requireOrganizationScope(operator, context.organization());
         if (!"待审核".equals(row.reviewStatus())) {
-            throw new IllegalArgumentException("只有待审核工时可以执行审核。");
+            throw new IllegalArgumentException("只有待审核工作积分可以执行审核。");
         }
         if (row.userId() == operator.id()) {
-            throw new SecurityException("审核人不能审核自己的工时。");
+            throw new SecurityException("审核人不能审核自己的工作积分。");
         }
         if (Objects.equals(row.editedBy(), operator.id())) {
-            throw new SecurityException("紧急代改人不能审核自己代改的工时。");
+            throw new SecurityException("紧急代改人不能审核自己代改的工作积分。");
         }
         String normalizedStatus = normalizeWorkHourStatus(status);
         if ("已驳回".equals(normalizedStatus) && safeTrim(comment).isEmpty()) {
-            throw new IllegalArgumentException("退回工时必须填写原因。");
+            throw new IllegalArgumentException("退回工作积分必须填写原因。");
         }
         double ownerCredit = row.editedBy() == null ? row.hours() : row.hours() / 2.0;
         double editorCredit = row.editedBy() == null ? 0 : row.hours() / 2.0;
@@ -1008,8 +1106,8 @@ public class MediaCenterService {
             %s
             """.formatted(escapeSql(normalizedStatus), escapeSql(safeTrim(comment)), operator.id(),
             decimal(ownerCredit), decimal(editorCredit), workHourId,
-            auditSql(row.taskId(), operator.id(), "审核工时", normalizedStatus))));
-        createNotification(row.userId(), row.taskId(), "WORKHOUR_REVIEWED", "工时审核" + normalizedStatus, safeTrim(comment));
+            auditSql(row.taskId(), operator.id(), "审核工作积分", normalizedStatus))));
+        createNotification(row.userId(), row.taskId(), "WORKHOUR_REVIEWED", "工作积分审核" + normalizedStatus, safeTrim(comment));
         advanceTaskToArchiveIfReady(row.taskId(), operator.name());
         return findWorkHour(workHourId);
     }
@@ -1022,10 +1120,10 @@ public class MediaCenterService {
         TaskContext context = taskContext(row.taskId());
         requireOrganizationScope(operator, context.organization());
         if (row.userId() == operator.id()) {
-            throw new SecurityException("紧急代改仅用于替他人处理，不能代改自己的工时。");
+            throw new SecurityException("紧急代改仅用于替他人处理，不能代改自己的工作积分。");
         }
         if ("已通过".equals(row.reviewStatus())) {
-            throw new IllegalArgumentException("已审核通过的工时不能直接代改，请先按流程退回。");
+            throw new IllegalArgumentException("已审核通过的工作积分不能直接代改，请先按流程退回。");
         }
         validateHours(hours);
         String reason = requiredValue(editReason, "代改原因");
@@ -1044,7 +1142,7 @@ public class MediaCenterService {
             editId, workHourId, operator.id(), decimal(row.hours()), decimal(hours), escapeSql(row.description()),
             escapeSql(newDescription), escapeSql(reason), decimal(hours), escapeSql(newDescription), operator.id(),
             escapeSql(reason), decimal(hours / 2.0), decimal(hours / 2.0), workHourId,
-            auditSql(row.taskId(), operator.id(), "紧急代改工时", "原因=" + reason + "，双方各计50%")
+            auditSql(row.taskId(), operator.id(), "紧急代改工作积分", "原因=" + reason + "，双方各计50%")
         )));
         return findWorkHour(workHourId);
     }
@@ -1056,25 +1154,25 @@ public class MediaCenterService {
         WorkHourRow row = workHourRow(workHourId);
         TaskContext context = taskContext(row.taskId());
         if ("已完成".equals(context.status())) {
-            throw new IllegalArgumentException("已完成任务不能再发起工时申诉，请先重新打开任务。");
+            throw new IllegalArgumentException("已完成任务不能再发起工作积分申诉，请先重新打开任务。");
         }
         if (row.userId() != operator.id()) {
-            throw new SecurityException("只能对本人的工时记录发起申诉。");
+            throw new SecurityException("只能对本人的工作积分记录发起申诉。");
         }
         if ("待审核".equals(row.reviewStatus())) {
-            throw new IllegalArgumentException("工时尚未审核，不能发起申诉。");
+            throw new IllegalArgumentException("工作积分尚未审核，不能发起申诉。");
         }
         validateHours(requestedHours);
         if (Double.compare(row.hours(), requestedHours) == 0) {
-            throw new IllegalArgumentException("申请修订工时必须与当前工时不同。");
+            throw new IllegalArgumentException("申请修订工作积分必须与当前工作积分不同。");
         }
         if (!"0".equals(runScalarQuery("SELECT COUNT(*) FROM work_hour_appeals WHERE work_hour_id=" + workHourId
             + " AND applicant_id=" + operator.id() + " AND status='待处理';"))) {
-            throw new IllegalArgumentException("该工时已有待处理申诉。");
+            throw new IllegalArgumentException("该工作积分已有待处理申诉。");
         }
         long appealId = nextId("work_hour_appeals", 0);
         String normalizedReason = requiredValue(reason, "申诉原因");
-        String appealAudit = auditSql(row.taskId(), operator.id(), "发起工时申诉",
+        String appealAudit = auditSql(row.taskId(), operator.id(), "发起工作积分申诉",
             "当前=" + decimal(row.hours()) + "，申请=" + decimal(requestedHours));
         applySqlScript(transactionSql("""
             INSERT INTO work_hour_appeals(
@@ -1083,7 +1181,7 @@ public class MediaCenterService {
             %s
             """.formatted(appealId, workHourId, operator.id(), decimal(row.hours()), decimal(requestedHours),
             escapeSql(normalizedReason), appealAudit)));
-        notifyHourReviewers(taskContext(row.taskId()), "WORKHOUR_APPEAL", "有工时申诉待处理", operator.name());
+        notifyHourReviewers(taskContext(row.taskId()), "WORKHOUR_APPEAL", "有工作积分申诉待处理", operator.name());
         return findWorkHourAppeal(appealId);
     }
 
@@ -1099,7 +1197,7 @@ public class MediaCenterService {
             throw new IllegalArgumentException("该申诉已经处理。");
         }
         if (appeal.applicantId() == operator.id()) {
-            throw new SecurityException("不能审批本人发起的工时申诉。");
+            throw new SecurityException("不能审批本人发起的工作积分申诉。");
         }
         if (Objects.equals(row.editedBy(), operator.id())) {
             throw new SecurityException("紧急代改人不能审批与自己代改记录相关的申诉。");
@@ -1118,7 +1216,7 @@ public class MediaCenterService {
                 + ",editor_credited_hours=" + decimal(editorCredit) + ",updated_at=CURRENT_TIMESTAMP WHERE id="
                 + appeal.workHourId() + ";";
         }
-        String reviewAudit = auditSql(row.taskId(), operator.id(), "审批工时申诉",
+        String reviewAudit = auditSql(row.taskId(), operator.id(), "审批工作积分申诉",
             normalizedStatus + "，申请=" + decimal(appeal.requestedHours()));
         applySqlScript(transactionSql("""
             UPDATE work_hour_appeals SET status='%s',review_comment='%s',reviewed_by=%d,
@@ -1128,7 +1226,7 @@ public class MediaCenterService {
             """.formatted(escapeSql(normalizedStatus), escapeSql(safeTrim(comment)), operator.id(), appealId,
             workHourSql, reviewAudit)));
         createNotification(appeal.applicantId(), row.taskId(), "WORKHOUR_APPEAL_RESULT",
-            "工时申诉" + normalizedStatus, safeTrim(comment));
+            "工作积分申诉" + normalizedStatus, safeTrim(comment));
         if ("已通过".equals(normalizedStatus)) {
             advanceTaskToArchiveIfReady(row.taskId(), operator.name());
         }
@@ -1170,16 +1268,16 @@ public class MediaCenterService {
         requireOrganizationScope(operator, context.organization());
         requirePublishedOpenTask(context);
         if (!"待整理归档".equals(context.status())) {
-            throw new IllegalArgumentException("任务尚未完成执行或补齐所需工时，不能归档。");
+            throw new IllegalArgumentException("任务尚未完成执行或补齐所需工作积分，不能归档。");
         }
         if (!hasPassedLatestSubmission(taskId)) {
             throw new IllegalArgumentException("成果尚未完成部长两级审核，不能归档。");
         }
         if (context.needWorkHour() && !allParticipantHoursApproved(taskId)) {
-            throw new IllegalArgumentException("所有参与人的所需工时均审核通过后才能归档。");
+            throw new IllegalArgumentException("所有参与人的所需工作积分均审核通过后才能归档。");
         }
         if (hasPendingWorkHourAppeals(taskId)) {
-            throw new IllegalArgumentException("任务仍有待处理工时申诉，处理完成后才能归档。");
+            throw new IllegalArgumentException("任务仍有待处理工作积分申诉，处理完成后才能归档。");
         }
         applySqlScript(transactionSql("""
             UPDATE tasks SET status = '已完成', archive_link = '%s', archive_title = '%s',
@@ -1199,8 +1297,8 @@ public class MediaCenterService {
             throw new IllegalArgumentException("只有已完成任务可以重新打开。");
         }
         boolean primary = Objects.equals(context.primaryAssigneeId(), operator.id());
-        if (!"COUNSELOR".equals(operator.role()) && !primary) {
-            throw new SecurityException("只有辅导员或任务主要负责人可以重新打开任务。");
+        if (!primary) {
+            throw new SecurityException("只有任务主要负责人可以重新打开任务。");
         }
         String normalizedReason = requiredValue(reason, "重新打开原因");
         applySqlScript(transactionSql("""
@@ -1224,9 +1322,13 @@ public class MediaCenterService {
             throw new IllegalArgumentException("辅导员权限为系统固定配置。");
         }
         Set<String> requestedCodes = new LinkedHashSet<>(splitPipeValues(permissionCodes));
+        requestedCodes.add("ORGANIZATION");
         requestedCodes.add("CALENDAR");
         if ("MINISTER".equals(normalizedRole)) {
             requestedCodes.add("PUBLISH_TASK");
+        }
+        if ("LEADER".equals(normalizedRole)) {
+            requestedCodes.add("WORKHOURS");
         }
         List<String> invalidCodes = requestedCodes.stream().filter(code -> !MENU_PERMISSION_ORDER.contains(code)).toList();
         if (!invalidCodes.isEmpty()) {
@@ -1382,7 +1484,7 @@ public class MediaCenterService {
                  + (SELECT COUNT(*) FROM work_hours WHERE task_id=%d AND user_id NOT IN (%s));
             """.formatted(taskId, ids, taskId, ids));
         if (!"0".equals(count)) {
-            throw new IllegalArgumentException("已有成果或工时记录的参与人不能从任务中移除。");
+            throw new IllegalArgumentException("已有成果或工作积分记录的参与人不能从任务中移除。");
         }
     }
 
@@ -1423,9 +1525,6 @@ public class MediaCenterService {
     }
 
     private void authorizeTaskProgress(IdentityAccount operator, TaskContext context) {
-        if ("COUNSELOR".equals(operator.role())) {
-            return;
-        }
         if ("MINISTER".equals(operator.role()) && operator.organization().equals(context.organization())) {
             return;
         }
@@ -1573,12 +1672,9 @@ public class MediaCenterService {
     }
 
     private void notifyTaskManagers(TaskContext context, String type, String title, String message) {
-        notifyHourReviewers(context, type, title, message);
-    }
-
-    private void notifyCounselors(Long taskId, String type, String title, String message) {
-        for (String id : runQuery("SELECT id FROM users WHERE status='ACTIVE' AND role='COUNSELOR';")) {
-            createNotification(Long.parseLong(id), taskId, type, title, message);
+        for (String id : runQuery("SELECT id FROM users WHERE status='ACTIVE' AND role='MINISTER' AND organization='"
+            + escapeSql(context.organization()) + "';")) {
+            createNotification(Long.parseLong(id), context.taskId(), type, title, message);
         }
     }
 
@@ -1596,10 +1692,8 @@ public class MediaCenterService {
             }
         } else if ("已通过".equals(nextStage)) {
             notifyTaskParticipants(submission.taskId(), "RESULT_PASSED", "成果已默认通过", context.taskName());
-            notifyCounselors(submission.taskId(), "RESULT_OPTIONAL_COUNSELOR_REVIEW",
-                "成果已通过，可选确认", context.taskName());
             if (context.needWorkHour()) {
-                notifyTaskParticipants(submission.taskId(), "TASK_WORKHOUR_PENDING", "成果已通过，请填报工时", context.taskName());
+                notifyTaskParticipants(submission.taskId(), "TASK_WORKHOUR_PENDING", "成果已通过，请填报工作积分", context.taskName());
             } else {
                 notifyTaskManagers(context, "TASK_ARCHIVE_READY", "成果已通过，可以归档", context.taskName());
             }
@@ -1657,8 +1751,8 @@ public class MediaCenterService {
         return List.of(
             new DashboardMetric("全部任务", String.valueOf(tasks.size()), "SQLite 持续维护的全部任务"),
             new DashboardMetric("进行中任务", String.valueOf(inProgress), "正在由工作组和参与人推进"),
-            new DashboardMetric("待整理归档", String.valueOf(waitingArchive), "任务执行完成且所需工时已通过"),
-            new DashboardMetric("待审工时", String.valueOf(pendingReview), "审核通过后计入有效工作量")
+            new DashboardMetric("待整理归档", String.valueOf(waitingArchive), "任务执行完成且所需工作积分已通过"),
+            new DashboardMetric("待审工作积分", String.valueOf(pendingReview), "审核通过后计入有效工作量")
         );
     }
 
@@ -1765,9 +1859,8 @@ public class MediaCenterService {
             ensurePersonnelRoster();
             ensureDefaultMenuPermissions();
             ensureRoleMenuPermissions();
-            ensureMinisterDraftPermission();
+            ensureMandatoryMenuPermissions();
             ensureV1BusinessData();
-            migrateKnownLegacyCalendarPublishers();
             migrateKnownLegacyDemoWorkflow();
             ensureHistoricalSubmissionCompatibility();
             applySqlFile(LEGACY_PERSONNEL_REDIRECT_SQL_PATH);
@@ -1886,65 +1979,6 @@ public class MediaCenterService {
                   )
               );
             """);
-    }
-
-    /**
-     * Q03 明确只有辅导员可以正式发布。这里仅修正曾随仓库分发的三条旧演示日历；
-     * 业务字段、旧发布人和原始更新时间必须全部匹配，真实历史记录不会被批量改写。
-     */
-    private void migrateKnownLegacyCalendarPublishers() {
-        applySqlScript(transactionSql("""
-            INSERT OR IGNORE INTO system_metadata(metadata_key,metadata_value,updated_at)
-            SELECT 'migration_q03_calendar_publisher_1002_v1',
-                   '完整匹配旧演示样例1002：发布人刘佳(MINISTER)修正为赵金昊(COUNSELOR)',CURRENT_TIMESTAMP
-            FROM calendar_entries WHERE id=1002 AND (task_id IS NULL OR task_id=202)
-              AND publish_date='2026-09-18' AND activity_title='学院品牌活动专题宣传'
-              AND task_name='活动摄影直播图整理' AND group_name='机动组'
-              AND owner_name='魏猛宇' AND assignee_name='贾溪湍' AND status='审核修改中'
-              AND published_by='刘佳' AND published_by_role='MINISTER'
-              AND updated_by='魏猛宇' AND updated_at='2026-09-18 11:20';
-            UPDATE calendar_entries SET published_by='赵金昊',published_by_role='COUNSELOR'
-            WHERE id=1002 AND (task_id IS NULL OR task_id=202)
-              AND publish_date='2026-09-18' AND activity_title='学院品牌活动专题宣传'
-              AND task_name='活动摄影直播图整理' AND group_name='机动组'
-              AND owner_name='魏猛宇' AND assignee_name='贾溪湍' AND status='审核修改中'
-              AND published_by='刘佳' AND published_by_role='MINISTER'
-              AND updated_by='魏猛宇' AND updated_at='2026-09-18 11:20';
-
-            INSERT OR IGNORE INTO system_metadata(metadata_key,metadata_value,updated_at)
-            SELECT 'migration_q03_calendar_publisher_1004_v1',
-                   '完整匹配旧演示样例1004：发布人宋昱翰(MINISTER)修正为易智恒(COUNSELOR)',CURRENT_TIMESTAMP
-            FROM calendar_entries WHERE id=1004 AND (task_id IS NULL OR task_id=208)
-              AND publish_date='2026-09-24' AND activity_title='学院品牌活动专题宣传'
-              AND task_name='讲座现场补拍选图' AND group_name='机动组'
-              AND owner_name='魏猛宇' AND assignee_name='贾溪湍' AND status='待整理归档'
-              AND published_by='宋昱翰' AND published_by_role='MINISTER'
-              AND updated_by='魏猛宇' AND updated_at='2026-09-24 10:30';
-            UPDATE calendar_entries SET published_by='易智恒',published_by_role='COUNSELOR'
-            WHERE id=1004 AND (task_id IS NULL OR task_id=208)
-              AND publish_date='2026-09-24' AND activity_title='学院品牌活动专题宣传'
-              AND task_name='讲座现场补拍选图' AND group_name='机动组'
-              AND owner_name='魏猛宇' AND assignee_name='贾溪湍' AND status='待整理归档'
-              AND published_by='宋昱翰' AND published_by_role='MINISTER'
-              AND updated_by='魏猛宇' AND updated_at='2026-09-24 10:30';
-
-            INSERT OR IGNORE INTO system_metadata(metadata_key,metadata_value,updated_at)
-            SELECT 'migration_q03_calendar_publisher_1005_v1',
-                   '完整匹配旧演示样例1005：发布人黄潇(MINISTER)修正为赵金昊(COUNSELOR)',CURRENT_TIMESTAMP
-            FROM calendar_entries WHERE id=1005 AND (task_id IS NULL OR task_id=210)
-              AND publish_date='2026-09-25' AND activity_title='新生季专题推送'
-              AND task_name='宣传图文封面复核' AND group_name='机动组'
-              AND owner_name='刘佳' AND assignee_name='贾溪湍' AND status='审核修改中'
-              AND published_by='黄潇' AND published_by_role='MINISTER'
-              AND updated_by='刘佳' AND updated_at='2026-09-24 18:00';
-            UPDATE calendar_entries SET published_by='赵金昊',published_by_role='COUNSELOR'
-            WHERE id=1005 AND (task_id IS NULL OR task_id=210)
-              AND publish_date='2026-09-25' AND activity_title='新生季专题推送'
-              AND task_name='宣传图文封面复核' AND group_name='机动组'
-              AND owner_name='刘佳' AND assignee_name='贾溪湍' AND status='审核修改中'
-              AND published_by='黄潇' AND published_by_role='MINISTER'
-              AND updated_by='刘佳' AND updated_at='2026-09-24 18:00';
-            """));
     }
 
     /** 将固定 ID 的旧演示审核流迁移到现行流程；每组变更都以完整旧样例匹配和元数据记录为前提。 */
@@ -2143,17 +2177,17 @@ public class MediaCenterService {
 
             INSERT INTO tasks (id,activity_id,task_name,description,task_type,group_id,status,publication_status,publish_date,deadline,need_work_hour,priority,review_stage,archive_link,archive_title,created_by,primary_assignee_id,archived_at)
             VALUES
-              (201,101,'学院品牌活动新闻稿统稿','完成活动新闻稿统稿。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'待整理归档','已发布','2026-09-18','2026-09-18 18:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (202,101,'活动摄影直播图整理','整理活动摄影直播图片。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-18','2026-09-18 21:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (203,102,'迎新主题海报版式设计','完成迎新主题海报版式。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 16:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (204,103,'学院专栏月度归档整理','整理学院专栏月度归档。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-10','2026-09-11 18:00',1,'低','已通过','https://news.example.edu.cn/column-archive','专栏归档下载页',(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),CURRENT_TIMESTAMP),
-              (205,101,'校庆推文头图补字','完成校庆推文头图补字。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-16','2026-09-16 18:00',1,'低','已通过','https://mp.weixin.qq.com/s/example-cover-finish','校庆推文头图终版',(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),CURRENT_TIMESTAMP),
-              (206,103,'学院人物采访提纲整理','整理学院人物采访提纲。','采访',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-21','2026-09-21 20:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (207,102,'新生手册封面尺寸适配','适配新生手册封面尺寸。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 18:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (208,101,'讲座现场补拍选图','完成讲座现场补拍和选图。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-24','2026-09-24 21:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (209,102,'活动快讯推文排版复核','复核活动快讯推文排版。','推文',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-24','2026-09-24 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (210,102,'宣传图文封面复核','复核宣传图文封面。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-25','2026-09-25 18:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
-              (211,101,'讲座速记整理与校对','整理并校对讲座速记。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-25','2026-09-25 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='ZY2403127'),(SELECT id FROM users WHERE student_no='24371504'),NULL);
+              (201,101,'学院品牌活动新闻稿统稿','完成活动新闻稿统稿。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'待整理归档','已发布','2026-09-18','2026-09-18 18:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (202,101,'活动摄影直播图整理','整理活动摄影直播图片。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-18','2026-09-18 21:00',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (203,102,'迎新主题海报版式设计','完成迎新主题海报版式。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 16:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (204,103,'学院专栏月度归档整理','整理学院专栏月度归档。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-10','2026-09-11 18:00',1,'低','已通过','https://news.example.edu.cn/column-archive','专栏归档下载页',(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),CURRENT_TIMESTAMP),
+              (205,101,'校庆推文头图补字','完成校庆推文头图补字。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'已完成','已发布','2026-09-16','2026-09-16 18:00',1,'低','已通过','https://mp.weixin.qq.com/s/example-cover-finish','校庆推文头图终版',(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),CURRENT_TIMESTAMP),
+              (206,103,'学院人物采访提纲整理','整理学院人物采访提纲。','采访',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-21','2026-09-21 20:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (207,102,'新生手册封面尺寸适配','适配新生手册封面尺寸。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-23','2026-09-23 18:00',1,'中','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (208,101,'讲座现场补拍选图','完成讲座现场补拍和选图。','摄影',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-24','2026-09-24 21:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (209,102,'活动快讯推文排版复核','复核活动快讯推文排版。','推文',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-24','2026-09-24 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (210,102,'宣传图文封面复核','复核宣传图文封面。','设计',(SELECT id FROM work_groups WHERE name='机动组'),'待填报工时','已发布','2026-09-25','2026-09-25 18:30',1,'高','已通过',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL),
+              (211,101,'讲座速记整理与校对','整理并校对讲座速记。','新闻稿',(SELECT id FROM work_groups WHERE name='机动组'),'进行中','已发布','2026-09-25','2026-09-25 12:00',1,'中','待提交',NULL,NULL,(SELECT id FROM users WHERE student_no='23373297'),(SELECT id FROM users WHERE student_no='24371504'),NULL);
 
             INSERT INTO submissions(
                 id,task_id,submitter_user_id,version_no,type,submitted_at,status,file_name,link,
@@ -2214,12 +2248,12 @@ public class MediaCenterService {
 
             WITH defaults(role, permission_code) AS (VALUES
                 ('COUNSELOR','ORGANIZATION'),('COUNSELOR','ACTIVITIES'),('COUNSELOR','CALENDAR'),
-                ('COUNSELOR','PUBLISH_TASK'),('COUNSELOR','TASKS'),('COUNSELOR','WORKHOURS'),
+                ('COUNSELOR','TASKS'),('COUNSELOR','WORKHOURS'),
                 ('COUNSELOR','REPORTS'),('COUNSELOR','SETTINGS'),
                 ('MINISTER','ORGANIZATION'),('MINISTER','ACTIVITIES'),('MINISTER','CALENDAR'),
-                ('MINISTER','TASKS'),('MINISTER','WORKHOURS'),('MINISTER','REPORTS'),
-                ('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),
-                ('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'))
+                ('MINISTER','PUBLISH_TASK'),('MINISTER','TASKS'),('MINISTER','WORKHOURS'),('MINISTER','REPORTS'),
+                ('LEADER','ORGANIZATION'),('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),
+                ('CORE_MEMBER','ORGANIZATION'),('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'))
             INSERT OR IGNORE INTO user_menu_permissions(user_id,permission_code)
             SELECT u.id,d.permission_code FROM users u JOIN defaults d ON d.role=u.role
             WHERE u.status='ACTIVE'
@@ -2241,12 +2275,12 @@ public class MediaCenterService {
 
             WITH defaults(role, permission_code) AS (VALUES
                 ('COUNSELOR','ORGANIZATION'),('COUNSELOR','ACTIVITIES'),('COUNSELOR','CALENDAR'),
-                ('COUNSELOR','PUBLISH_TASK'),('COUNSELOR','TASKS'),('COUNSELOR','WORKHOURS'),
+                ('COUNSELOR','TASKS'),('COUNSELOR','WORKHOURS'),
                 ('COUNSELOR','REPORTS'),('COUNSELOR','SETTINGS'),
                 ('MINISTER','ORGANIZATION'),('MINISTER','ACTIVITIES'),('MINISTER','CALENDAR'),
                 ('MINISTER','PUBLISH_TASK'),('MINISTER','TASKS'),('MINISTER','WORKHOURS'),('MINISTER','REPORTS'),
-                ('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),
-                ('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'))
+                ('LEADER','ORGANIZATION'),('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),
+                ('CORE_MEMBER','ORGANIZATION'),('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'))
             INSERT OR IGNORE INTO role_menu_permissions(role,permission_code)
             SELECT d.role,d.permission_code FROM defaults d
             WHERE NOT EXISTS (SELECT 1 FROM role_menu_permissions p WHERE p.role=d.role);
@@ -2256,12 +2290,21 @@ public class MediaCenterService {
             """);
     }
 
-    private void ensureMinisterDraftPermission() {
+    private void ensureMandatoryMenuPermissions() {
         applySqlScript("""
+            DELETE FROM user_menu_permissions
+            WHERE permission_code='PUBLISH_TASK'
+              AND user_id IN (SELECT id FROM users WHERE role='COUNSELOR');
+            DELETE FROM role_menu_permissions
+            WHERE role='COUNSELOR' AND permission_code='PUBLISH_TASK';
             INSERT OR IGNORE INTO user_menu_permissions(user_id, permission_code)
             SELECT id, 'PUBLISH_TASK' FROM users WHERE role='MINISTER' AND status='ACTIVE';
+            INSERT OR IGNORE INTO user_menu_permissions(user_id, permission_code)
+            SELECT id, 'ORGANIZATION' FROM users WHERE status='ACTIVE';
             INSERT OR IGNORE INTO role_menu_permissions(role, permission_code)
-            VALUES('MINISTER', 'PUBLISH_TASK');
+            VALUES('MINISTER', 'PUBLISH_TASK'),('LEADER', 'WORKHOURS'),
+                  ('COUNSELOR', 'ORGANIZATION'),('MINISTER', 'ORGANIZATION'),
+                  ('LEADER', 'ORGANIZATION'),('CORE_MEMBER', 'ORGANIZATION');
             """);
     }
 
@@ -2354,12 +2397,12 @@ public class MediaCenterService {
 
     private WorkHour findWorkHour(Long id) {
         return getWorkHours().stream().filter(item -> Objects.equals(item.id(), id)).findFirst()
-            .orElseThrow(() -> new IllegalArgumentException("未找到工时记录: " + id));
+            .orElseThrow(() -> new IllegalArgumentException("未找到工作积分记录: " + id));
     }
 
     private WorkHourAppeal findWorkHourAppeal(Long id) {
         return getWorkHourAppeals().stream().filter(item -> Objects.equals(item.id(), id)).findFirst()
-            .orElseThrow(() -> new IllegalArgumentException("未找到工时申诉: " + id));
+            .orElseThrow(() -> new IllegalArgumentException("未找到工作积分申诉: " + id));
     }
 
     private CalendarEntry findCalendarEntry(Long id) {
@@ -2418,7 +2461,7 @@ public class MediaCenterService {
             """.formatted(id);
         List<String> rows = runQuery(sql);
         if (rows.isEmpty()) {
-            throw new IllegalArgumentException("未找到工时记录: " + id);
+            throw new IllegalArgumentException("未找到工作积分记录: " + id);
         }
         String[] c = rows.getFirst().split("\t", -1);
         return new WorkHourRow(Long.parseLong(c[0]),Long.parseLong(c[1]),Long.parseLong(c[2]),
@@ -2483,7 +2526,7 @@ public class MediaCenterService {
         return switch (safeTrim(value)) {
             case "通过", "已通过" -> "已通过";
             case "退回", "退回修改", "打回修改", "已驳回" -> "已驳回";
-            default -> throw new IllegalArgumentException("工时审核状态只能是已通过或打回修改。");
+            default -> throw new IllegalArgumentException("工作积分审核状态只能是已通过或打回修改。");
         };
     }
 
@@ -2492,15 +2535,6 @@ public class MediaCenterService {
             case "通过", "已通过", "确认" -> "通过";
             case "退回", "退回修改", "不通过", "已驳回" -> "退回";
             default -> throw new IllegalArgumentException("成果审核决定只能是通过或不通过。");
-        };
-    }
-
-    private String normalizeCounselorDecision(String value) {
-        return switch (safeTrim(value)) {
-            case "通过", "已通过", "确认" -> "确认";
-            case "待定" -> "待定";
-            case "退回", "退回修改", "不通过", "已驳回" -> "不通过";
-            default -> throw new IllegalArgumentException("辅导员可选决定只能是确认、待定或不通过。");
         };
     }
 
@@ -2514,7 +2548,7 @@ public class MediaCenterService {
 
     private void validateHours(double hours) {
         if (!Double.isFinite(hours) || hours <= 0 || hours > 24) {
-            throw new IllegalArgumentException("工时必须大于 0 且不超过 24 小时。");
+            throw new IllegalArgumentException("单次工作积分必须大于 0 且不超过 24。");
         }
     }
 
@@ -2673,6 +2707,26 @@ public class MediaCenterService {
             throw new IllegalArgumentException("数值必须是有限数字。");
         }
         return Double.toString(round2(value));
+    }
+
+    private String csvDecimal(String value) {
+        return decimal(Double.parseDouble(value));
+    }
+
+    private void appendCsvRow(StringBuilder csv, String... cells) {
+        if (csv.length() > 1) {
+            csv.append("\r\n");
+        }
+        for (int index = 0; index < cells.length; index++) {
+            if (index > 0) {
+                csv.append(',');
+            }
+            String value = cells[index] == null ? "" : cells[index];
+            if (!value.isEmpty() && "=+-@".indexOf(value.charAt(0)) >= 0) {
+                value = "'" + value;
+            }
+            csv.append('"').append(value.replace("\"", "\"\"")).append('"');
+        }
     }
 
     private double percent(double numerator, double denominator) {

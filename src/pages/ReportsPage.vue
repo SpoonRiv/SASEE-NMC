@@ -4,6 +4,7 @@ import { Download } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useAppStore } from '@/stores/app'
 import { downloadCsv, localDateKey } from '@/utils/csv'
+import { displayBusinessText } from '@/utils/display'
 
 const store = useAppStore()
 const taskMax = computed(() => Math.max(...store.taskStatusBoard.map((item) => item.value), 1))
@@ -18,10 +19,10 @@ function rateText(value: number) {
 const metricCards = computed(() => [
   { code: 'completionRate', label: '任务完成率', value: rateText(store.businessMetrics.completionRate), description: '已完成任务占正式发布任务的比例' },
   { code: 'overdueTasks', label: '逾期任务', value: String(store.businessMetrics.overdueTasks), description: '已过截止时间且尚未完成的任务' },
-  { code: 'effectiveHours', label: '成员有效工时', value: `${store.businessMetrics.effectiveHours.toFixed(1)} h`, description: '审核通过后计入；紧急代改按 50/50 拆分' },
+  { code: 'effectiveHours', label: '成员有效工作积分', value: `${store.businessMetrics.effectiveHours.toFixed(1)} 积分`, description: '审核通过后计入；紧急代改按 50/50 拆分' },
   { code: 'resultPassRate', label: '成果通过率', value: rateText(store.businessMetrics.resultPassRate), description: '已通过成果版本占全部提交版本的比例' },
-  { code: 'weightedPerformance', label: '加权绩效', value: store.businessMetrics.weightedPerformance.toFixed(1), description: '按任务有效工时 × 绩效权重计算' },
-  { code: 'pendingAppeals', label: '待处理申诉', value: String(store.businessMetrics.pendingAppeals), description: '等待辅导员、主席或部长审批的工时修订申请' },
+  { code: 'weightedPerformance', label: '加权绩效', value: store.businessMetrics.weightedPerformance.toFixed(1), description: '按任务有效工作积分 × 绩效权重计算' },
+  { code: 'pendingAppeals', label: '待处理申诉', value: String(store.businessMetrics.pendingAppeals), description: '等待辅导员、主席或部长审批的工作积分修订申请' },
   { code: 'archiveRate', label: '归档完成率', value: rateText(store.businessMetrics.archiveRate), description: '已补齐正式发布链接并完成归档的比例' },
 ])
 
@@ -38,21 +39,21 @@ function exportCsv() {
     ['指标', '数值', '说明'],
     ...metricCards.value.map((item) => [item.label, item.value, item.description]),
     [],
-    ['成员绩效', '有效工时', '加权绩效', '任务数'],
+    ['成员绩效', '有效工作积分', '加权绩效', '任务数'],
     ...store.performanceItems.map((item) => [item.userName, item.effectiveHours, item.weightedPerformance, item.taskCount ?? '']),
     [],
-    ['待处理工时申诉', '申请人', '申请工时', '原因'],
+    ['待处理工作积分申诉', '申请人', '申请工作积分', '原因'],
     ...store.visibleWorkHourAppeals
       .filter((item) => item.status === '待处理')
       .map((item) => [item.id, item.applicantName, item.requestedHours, item.reason]),
     [],
-    ['任务名称', '活动', '工作组', '发布状态', '任务进度', '主要负责人', '截止时间', '是否需要工时', '归档链接'],
+    ['任务名称', '活动', '工作组', '发布状态', '任务进度', '主要负责人', '截止时间', '是否需要工作积分', '归档链接'],
     ...store.visibleTaskItems.map((task) => [
       task.taskName,
       store.activities.find((activity) => activity.id === task.activityId)?.title ?? '',
       task.groupName,
       task.publicationStatus ?? '已发布',
-      task.status,
+      displayBusinessText(task.status),
       task.assigneeName,
       task.deadline,
       task.needWorkHour ? '是' : '否',
@@ -101,7 +102,7 @@ function exportCsv() {
           成员加权绩效
         </h2>
         <p class="app-text-muted mt-0.5 text-xs">
-          以后端汇总的有效工时和任务权重为准。
+          以后端汇总的有效工作积分和任务权重为准。
         </p>
       </header>
       <div
@@ -109,7 +110,7 @@ function exportCsv() {
         class="hidden overflow-x-auto md:block"
       >
         <table class="app-table min-w-[620px] text-sm">
-          <thead><tr><th>成员</th><th>有效工时</th><th>加权绩效</th><th>参与任务</th></tr></thead>
+          <thead><tr><th>成员</th><th>有效工作积分</th><th>加权绩效</th><th>参与任务</th></tr></thead>
           <tbody>
             <tr
               v-for="item in store.performanceItems"
@@ -117,7 +118,7 @@ function exportCsv() {
             >
               <td class="font-medium">
                 {{ item.userName }}
-              </td><td>{{ item.effectiveHours.toFixed(1) }} h</td><td>{{ item.weightedPerformance.toFixed(1) }}</td><td>{{ item.taskCount ?? '—' }}</td>
+              </td><td>{{ item.effectiveHours.toFixed(1) }} 积分</td><td>{{ item.weightedPerformance.toFixed(1) }}</td><td>{{ item.taskCount ?? '—' }}</td>
             </tr>
           </tbody>
         </table>
@@ -135,7 +136,7 @@ function exportCsv() {
             <strong class="text-sm">{{ item.userName }}</strong><span class="app-tag rounded px-2 py-1 text-xs">{{ item.weightedPerformance.toFixed(1) }}</span>
           </div>
           <p class="app-text-muted mt-1 text-xs">
-            有效 {{ item.effectiveHours.toFixed(1) }} h · {{ item.taskCount ?? 0 }} 个任务
+            有效 {{ item.effectiveHours.toFixed(1) }} 积分 · {{ item.taskCount ?? 0 }} 个任务
           </p>
         </article>
       </div>
@@ -162,7 +163,7 @@ function exportCsv() {
             :key="item.label"
             class="grid grid-cols-[100px_minmax(0,1fr)_36px] items-center gap-3 px-4 py-3 sm:grid-cols-[112px_minmax(0,1fr)_40px]"
           >
-            <span class="truncate text-sm">{{ item.label }}</span><div class="h-2 overflow-hidden rounded-sm bg-[color:var(--surface-secondary)]">
+            <span class="truncate text-sm">{{ displayBusinessText(item.label) }}</span><div class="h-2 overflow-hidden rounded-sm bg-[color:var(--surface-secondary)]">
               <div
                 class="h-full rounded-sm bg-[color:var(--accent)]"
                 :style="{ width: width(item.value, taskMax) }"
@@ -216,8 +217,8 @@ function exportCsv() {
         <article
           v-for="item in [
             { title: '权限范围', text: '辅导员查看全部；主席和部长查看本组织；其他角色不显示报表菜单。' },
-            { title: '有效工时', text: '只有审核通过的记录计入。紧急代改时，填报人与代改审核人各计一半。' },
-            { title: '归档完成', text: '任务进入待整理归档状态，且需要的工时均审核通过后，方可填写正式链接并归档。' },
+            { title: '有效工作积分', text: '只有审核通过的记录计入。紧急代改时，填报人与代改审核人各计一半。' },
+            { title: '归档完成', text: '任务进入待整理归档状态，且需要的工作积分均审核通过后，方可填写正式链接并归档。' },
           ]"
           :key="item.title"
           class="border-b border-[color:var(--border-soft)] px-4 py-4 md:border-r md:border-b-0"

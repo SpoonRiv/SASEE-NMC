@@ -13,6 +13,7 @@ import {
 import {
   archiveTaskApi,
   createActivityApi,
+  createDraftBatchApi,
   createDraftApi,
   createWorkHourAppealApi,
   createWorkHourApi,
@@ -100,10 +101,10 @@ export const useAppStore = defineStore('app', () => {
     },
   ])
   const roleMatrix = ref<RoleMatrixRow[]>([
-    { role: '辅导员', post: '学院老师', scope: '全部组织、全部任务、全部工时', actions: '组织配置、权限分发、进度监管、导出统计与工时审核' },
-    { role: '主席部长', post: '副主席、部长、负责人', scope: '本组织任务与人员，不参加工作组', actions: '活动创建、任务分派、进度管理、工时审核' },
+    { role: '辅导员', post: '学院老师', scope: '全部组织、全部任务、全部工作积分', actions: '宣传需求提交、组织配置、权限分发、只读监管与工作积分审核' },
+    { role: '主席部长', post: '副主席、部长、负责人', scope: '本组织任务与人员，不参加工作组', actions: '需求受理、任务编排与发布、进度管理、工作积分审核' },
     { role: '副部长', post: '各工作组副部长', scope: '负责的工作组和本人负责任务', actions: '成员分配、任务推进、进度跟进' },
-    { role: '成员', post: '宣传一部、宣传二部成员', scope: '本人参加工作组及参与任务', actions: '执行任务、更新进度、填写工时' },
+    { role: '成员', post: '宣传一部、宣传二部成员', scope: '本人参加工作组及参与任务', actions: '执行任务、更新进度、填写工作积分' },
   ])
 
   const currentUser = computed(() => usersRef.value.find((item) => item.id === currentUserId.value) ?? null)
@@ -118,13 +119,13 @@ export const useAppStore = defineStore('app', () => {
   const roleSummary = computed(() => {
     switch (currentUser.value?.role) {
       case 'COUNSELOR':
-        return '查看全部业务数据，正式发布任务并审核工时。'
+        return '提交宣传需求、查看业务进度，并审核工作积分。'
       case 'MINISTER':
-        return '可创建任务草稿、统筹分派、更新进度、审核工时和完成归档。'
+        return '可受理宣传需求、编排并发布任务、更新进度、审核工作积分和完成归档。'
       case 'LEADER':
-        return '负责本组任务分工、执行推进和工时填报。'
+        return '负责本组任务分工、执行推进和工作积分填报。'
       default:
-        return '聚焦我的任务进度和工时填报。'
+        return '聚焦我的任务进度和工作积分填报。'
     }
   })
 
@@ -178,7 +179,12 @@ export const useAppStore = defineStore('app', () => {
       return taskItems.value
     }
     if (user.role === 'MINISTER') {
-      return taskItems.value
+      return taskItems.value.filter(
+        (task) =>
+          isTaskInOrganization(task, user.organization) ||
+          isTaskParticipant(task, user) ||
+          task.reviewerName === user.name,
+      )
     }
     if (user.role === 'LEADER') {
       return taskItems.value.filter(
@@ -196,11 +202,17 @@ export const useAppStore = defineStore('app', () => {
 
   const visibleActivities = computed(() => {
     const user = currentUser.value
-    if (!user || user.role === 'COUNSELOR') {
+    if (!user) {
       return activitiesRef.value
     }
+    if (user.role === 'COUNSELOR') {
+      return activitiesRef.value.filter((activity) => activity.ownerName === user.name)
+    }
     if (user.role === 'MINISTER') {
-      return activitiesRef.value
+      const visibleActivityIds = new Set(visibleTaskItems.value.map((task) => task.activityId))
+      return activitiesRef.value.filter(
+        (activity) => activity.organization === user.organization || visibleActivityIds.has(activity.id),
+      )
     }
     const visibleActivityIds = new Set(visibleTaskItems.value.map((task) => task.activityId))
     return activitiesRef.value.filter((activity) => visibleActivityIds.has(activity.id))
@@ -219,7 +231,15 @@ export const useAppStore = defineStore('app', () => {
       return workHourItems.value
     }
     if (user.role === 'MINISTER') {
-      return workHourItems.value
+      return workHourItems.value.filter((record) => {
+        const task = taskItems.value.find((item) => item.id === record.taskId)
+        if (task && isTaskInOrganization(task, user.organization)) {
+          return true
+        }
+        const isOwner = record.userId ? record.userId === user.id : record.userName === user.name
+        const isEditor = record.editedById ? record.editedById === user.id : record.editedBy === user.name
+        return isOwner || isEditor
+      })
     }
     if (user.role === 'LEADER') {
       const visibleTaskIds = new Set(visibleTaskItems.value.map((task) => task.id))
@@ -260,27 +280,113 @@ export const useAppStore = defineStore('app', () => {
       .sort((left, right) => (right.versionNo ?? right.id) - (left.versionNo ?? left.id))[0] ?? null
   }
 
-  function canReviewSubmission(task: Task) {
-    const user = currentUser.value
-    if (!user) return false
+  function canUserReviewSubmission(task: Task, user: User) {
     const latestSubmission = latestSubmissionForTask(task.id)
     if (latestSubmission?.submitterName === user.name) return false
+    if (user.role === 'MINISTER' && !isTaskInOrganization(task, user.organization)) return false
     if (task.reviewStage === '部长初审' || task.reviewStage === '组长初审') {
       return user.role === 'MINISTER' && user.postName.includes('部长')
     }
     if (task.reviewStage === '主席部长复审') {
       return user.role === 'MINISTER' && latestSubmission?.reviewedBy !== user.name
     }
-    return task.reviewStage === '已通过' && user.role === 'COUNSELOR' &&
-      (!latestSubmission?.counselorDecision || latestSubmission.counselorDecision === '未操作')
+    // counselorDecision 仅作为历史记录兼容；辅导员不再进入成果审核流程。
+    return false
+  }
+
+  function canReviewSubmission(task: Task) {
+    const user = currentUser.value
+    return Boolean(user && canUserReviewSubmission(task, user))
   }
 
   const pendingWorkHours = computed(() =>
     visibleWorkHours.value.filter((item) => item.reviewStatus === '待审核'),
   )
 
-  const todoTaskCount = computed(() => pendingTasks.value.length)
-  const completedTaskCount = computed(() => visibleTaskItems.value.filter((task) => task.status === '已完成').length)
+  function isTaskActionableForUser(task: Task, user: User) {
+    if (task.status === '已完成' || user.role === 'COUNSELOR') {
+      return false
+    }
+
+    const participants = taskParticipants(task)
+    const userIsParticipant = participants.some((participant) =>
+      participant.userId === user.id || participant.userName === user.name,
+    )
+    const assignmentIncomplete = !task.groupName || !participants.length ||
+      participants.filter((participant) => participant.isPrimary).length !== 1
+
+    if (task.publicationStatus === '草稿') {
+      if (user.role === 'MINISTER') {
+        return isTaskInOrganization(task, user.organization)
+      }
+      return user.role === 'LEADER' && user.managedGroups.includes(task.groupName) && assignmentIncomplete
+    }
+
+    if (userIsParticipant && ['进行中', '审核修改中'].includes(task.status) &&
+      ['待提交', '退回修改'].includes(task.reviewStage ?? '待提交')) {
+      return true
+    }
+
+    if (userIsParticipant && task.needWorkHour && task.status === '待填报工时') {
+      const ownRecords = workHourItems.value.filter((record) =>
+        record.taskId === task.id &&
+        (record.userId ? record.userId === user.id : record.userName === user.name),
+      )
+      if (ownRecords.length === 0 || ownRecords.some((record) => record.reviewStatus === '已驳回')) {
+        return true
+      }
+    }
+
+    if (user.role === 'MINISTER' && isTaskInOrganization(task, user.organization) &&
+      workHourItems.value.some((record) =>
+        record.taskId === task.id &&
+        record.reviewStatus === '待审核' &&
+        (record.userId ? record.userId !== user.id : record.userName !== user.name) &&
+        (record.editedById ? record.editedById !== user.id : record.editedBy !== user.name),
+      )) {
+      return true
+    }
+
+    if (user.role === 'MINISTER') {
+      return isTaskInOrganization(task, user.organization) &&
+        (canUserReviewSubmission(task, user) || canArchiveTask(task) || assignmentIncomplete)
+    }
+
+    return user.role === 'LEADER' && user.managedGroups.includes(task.groupName) && assignmentIncomplete
+  }
+
+  function isTaskActionable(task: Task) {
+    const user = currentUser.value
+    return Boolean(user && isTaskActionableForUser(task, user))
+  }
+
+  function isTaskInPersonalCenter(task: Task, user: User) {
+    if (user.role === 'COUNSELOR') {
+      return true
+    }
+    return isTaskParticipant(task, user) ||
+      task.reviewerName === user.name ||
+      task.createdByName === user.name ||
+      isTaskActionableForUser(task, user)
+  }
+
+  /**
+   * 任务中心是个人工作台，不直接复用管理视角的可见范围。
+   * 已参与、负责、创建或当前确有待办的任务才进入个人列表。
+   */
+  const taskCenterItems = computed(() => {
+    const user = currentUser.value
+    if (!user) {
+      return []
+    }
+    return visibleTaskItems.value.filter((task) => isTaskInPersonalCenter(task, user))
+  })
+
+  const actionableTasks = computed(() =>
+    taskCenterItems.value.filter((task) => isTaskActionable(task)),
+  )
+  const todoTaskCount = computed(() => actionableTasks.value.length)
+  const completedTaskCount = computed(() => taskCenterItems.value.filter((task) => task.status === '已完成').length)
 
   function getJoinedGroups(user: User) {
     const explicitGroups = workGroupsRef.value
@@ -347,7 +453,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function getUserPendingTasks(user: User) {
-    return getUserRelatedTasks(user).filter((task) => task.status !== '已完成')
+    return getUserRelatedTasks(user).filter((task) => isTaskActionableForUser(task, user))
   }
 
   function refreshDerivedState() {
@@ -418,9 +524,7 @@ export const useAppStore = defineStore('app', () => {
     const isPrimaryAssignee = Boolean(user && taskParticipants(task).some((participant) =>
       participant.isPrimary && (participant.userId === user.id || participant.userName === user.name),
     ))
-    return task.status === '已完成' && Boolean(
-      user && (user.role === 'COUNSELOR' || isPrimaryAssignee),
-    )
+    return task.status === '已完成' && isPrimaryAssignee
   }
 
   function applyBootstrapData(payload: Awaited<ReturnType<typeof fetchBootstrap>>) {
@@ -528,7 +632,7 @@ export const useAppStore = defineStore('app', () => {
   async function updateTaskStatus(taskId: number, status: TaskStatus) {
     const operator = requireRemoteWrite()
     const task = visibleTaskItems.value.find((item) => item.id === taskId)
-    if (!task || !roleCapabilities.value.canManageProgress) {
+    if (!task || operator.role === 'COUNSELOR' || !roleCapabilities.value.canManageProgress) {
       throw new Error('当前账号不能更新该任务进度。')
     }
     if (nextTaskStatus(task) !== status) {
@@ -544,7 +648,7 @@ export const useAppStore = defineStore('app', () => {
   async function reviewWorkHour(recordId: number, status: WorkHourStatus, comment: string) {
     const operator = requireRemoteWrite()
     if (!roleCapabilities.value.canReviewWorkHours) {
-      throw new Error('当前账号不能审核工时。')
+      throw new Error('当前账号不能审核工作积分。')
     }
     const updated = await reviewWorkHourApi(recordId, status, comment, operator.id)
     workHourItems.value = workHourItems.value.map((item) => (item.id === recordId ? updated : item))
@@ -564,7 +668,7 @@ export const useAppStore = defineStore('app', () => {
   ) {
     const operator = requireRemoteWrite()
     if (operator.role !== 'MINISTER') {
-      throw new Error('只有主席或部长可以在紧急情况下代改工时。')
+      throw new Error('只有主席或部长可以在紧急情况下代改工作积分。')
     }
     if (!reason.trim()) {
       throw new Error('紧急代改必须填写原因。')
@@ -609,10 +713,34 @@ export const useAppStore = defineStore('app', () => {
     return { task: normalizedTask, calendarEntry }
   }
 
+  async function createDraftBatch(input: PublishTaskInput, groupNames: string[]) {
+    const operator = requireRemoteWrite()
+    if (!hasMenuPermission('PUBLISH_TASK')) {
+      throw new Error('当前账号没有创建任务权限。')
+    }
+    if (operator.role !== 'MINISTER' || input.publicationStatus !== '草稿') {
+      throw new Error('批量草稿由主席或部长创建。')
+    }
+    const normalizedGroups = [...new Set(groupNames.map((name) => name.trim()).filter(Boolean))]
+    if (normalizedGroups.length < 2) {
+      throw new Error('批量创建至少需要选择两个工作组。')
+    }
+    if (input.participants.length) {
+      throw new Error('多工作组任务需要创建后按子任务分别分配参与人。')
+    }
+
+    const created = (await createDraftBatchApi(input, normalizedGroups, operator.id))
+      .map(normalizeTaskRelations)
+    const createdIds = new Set(created.map((task) => task.id))
+    taskItems.value = [...created, ...taskItems.value.filter((task) => !createdIds.has(task.id))]
+    refreshDerivedState()
+    return created
+  }
+
   async function publishDraft(taskId: number) {
     const operator = requireRemoteWrite()
-    if (operator.role !== 'COUNSELOR') {
-      throw new Error('只有辅导员可以正式发布任务。')
+    if (operator.role !== 'MINISTER' || !hasMenuPermission('PUBLISH_TASK')) {
+      throw new Error('只有主席或部长可以发布任务。')
     }
     const result = await publishDraftApi(taskId, operator.id)
     const task = normalizeTaskRelations(result.task)
@@ -639,8 +767,10 @@ export const useAppStore = defineStore('app', () => {
 
     const normalizedCodes = [
       ...new Set<MenuPermissionCode>([
+        'ORGANIZATION',
         'CALENDAR',
         ...(role === 'MINISTER' ? ['PUBLISH_TASK' as const] : []),
+        ...(role === 'LEADER' ? ['WORKHOURS' as const] : []),
         ...permissionCodes,
       ]),
     ]
@@ -669,19 +799,18 @@ export const useAppStore = defineStore('app', () => {
     try {
       applyBootstrapData(await fetchBootstrap())
     } catch {
-      throw new Error('人员名册已导入，但页面数据刷新失败，请重新加载后再导出工时。')
+      throw new Error('人员名册已导入，但页面数据刷新失败，请重新加载后再导出工作积分。')
     }
     return result
   }
 
   async function updateTaskAssignment(taskId: number, groupName: string, participants: TaskParticipant[]) {
     const operator = requireRemoteWrite()
-    if (!roleCapabilities.value.canAssignMember && operator.role !== 'COUNSELOR') {
+    if (operator.role === 'COUNSELOR' || !roleCapabilities.value.canAssignMember) {
       throw new Error('当前账号不能分配执行人。')
     }
-    const assignmentParticipants = operator.role === 'COUNSELOR' ? [] : participants
-    if (operator.role !== 'COUNSELOR' &&
-      (!assignmentParticipants.length || assignmentParticipants.filter((item) => item.isPrimary).length !== 1)) {
+    const assignmentParticipants = participants
+    if (!assignmentParticipants.length || assignmentParticipants.filter((item) => item.isPrimary).length !== 1) {
       throw new Error('请至少选择一名参与人，并指定唯一主要负责人。')
     }
     const updated = normalizeTaskRelations(
@@ -741,10 +870,10 @@ export const useAppStore = defineStore('app', () => {
     const operator = requireRemoteWrite()
     const task = taskItems.value.find((item) => item.id === taskId)
     if (!task || !isTaskParticipant(task, operator)) {
-      throw new Error('工时只能关联本人参与的任务。')
+      throw new Error('工作积分只能关联本人参与的任务。')
     }
     if (!workDate || hours <= 0 || !description.trim()) {
-      throw new Error('请完整填写工作日期、工时和工作说明。')
+      throw new Error('请完整填写工作日期、工作积分和工作说明。')
     }
     const record = await createWorkHourApi(taskId, workDate, hours, description.trim(), operator.id)
     workHourItems.value = [record, ...workHourItems.value.filter((item) => item.id !== record.id)]
@@ -758,10 +887,10 @@ export const useAppStore = defineStore('app', () => {
     const record = workHourItems.value.find((item) => item.id === recordId)
     if (!record || (record.userId ? record.userId !== operator.id : record.userName !== operator.name) ||
       record.reviewStatus === '待审核') {
-      throw new Error('只能对本人已审核的工时记录提交申诉。')
+      throw new Error('只能对本人已审核的工作积分记录提交申诉。')
     }
     if (requestedHours <= 0 || !reason.trim()) {
-      throw new Error('请填写申请工时和申诉原因。')
+      throw new Error('请填写申请工作积分和申诉原因。')
     }
     const appeal = await createWorkHourAppealApi(recordId, requestedHours, reason.trim(), operator.id)
     workHourAppealsRef.value = [appeal, ...workHourAppealsRef.value]
@@ -776,7 +905,7 @@ export const useAppStore = defineStore('app', () => {
   ) {
     const operator = requireRemoteWrite()
     if (operator.role !== 'COUNSELOR' && operator.role !== 'MINISTER') {
-      throw new Error('只有辅导员、主席或部长可以审批工时申诉。')
+      throw new Error('只有辅导员、主席或部长可以审批工作积分申诉。')
     }
     if (!comment.trim()) throw new Error('请填写审批意见。')
     const appeal = await reviewWorkHourAppealApi(appealId, status, comment.trim(), operator.id)
@@ -795,7 +924,7 @@ export const useAppStore = defineStore('app', () => {
 
   async function updateCalendarPublishDate(entryId: number, publishDate: string) {
     const operator = requireRemoteWrite()
-    if (operator.role !== 'COUNSELOR' && operator.role !== 'MINISTER') {
+    if (operator.role !== 'MINISTER') {
       throw new Error('当前账号只能查看宣传日历。')
     }
     const updated = await updateCalendarPublishDateApi(entryId, publishDate, operator.id)
@@ -821,7 +950,7 @@ export const useAppStore = defineStore('app', () => {
       throw new Error('只有主席或部长可以完成归档。')
     }
     if (!canArchiveTask(task)) {
-      throw new Error('任务进入待整理归档状态，且所有参与人工时均通过后才能归档。')
+      throw new Error('任务进入待整理归档状态，且所有参与人工作积分均通过后才能归档。')
     }
     const updated = normalizeTaskRelations(
       await archiveTaskApi(taskId, archiveTitle.trim(), archiveLink.trim(), operator.id),
@@ -835,7 +964,7 @@ export const useAppStore = defineStore('app', () => {
     const operator = requireRemoteWrite()
     const task = taskItems.value.find((item) => item.id === taskId)
     if (!task || !canReopenTask(task)) {
-      throw new Error('只有辅导员或该任务指定负责人可以重新打开。')
+      throw new Error('只有任务主要负责人可以重新打开。')
     }
     if (!reason.trim()) {
       throw new Error('重新打开必须填写原因。')
@@ -866,6 +995,7 @@ export const useAppStore = defineStore('app', () => {
   return {
     activities: activitiesRef,
     visibleActivities,
+    actionableTasks,
     calendarEntries: calendarEntriesRef,
     assignableUsers,
     booting,
@@ -888,11 +1018,13 @@ export const useAppStore = defineStore('app', () => {
     login,
     logout,
     latestSubmissionForTask,
+    isTaskActionable,
     markNotificationRead,
     notifications: userNotifications,
     unreadNotificationCount,
     performanceItems: performanceItemsRef,
     createDraft,
+    createDraftBatch,
     publishDraft,
     organizationSummaries,
     pendingTasks,
@@ -908,6 +1040,7 @@ export const useAppStore = defineStore('app', () => {
     saveArchive,
     reopenTask,
     nextTaskStatus,
+    taskCenterItems,
     taskItems,
     taskStatusBoard: scopedTaskStatusBoard,
     taskParticipants,

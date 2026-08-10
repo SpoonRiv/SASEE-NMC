@@ -31,12 +31,12 @@ export const MENU_PERMISSION_OPTIONS: Array<{
   label: string
   description: string
 }> = [
-  { code: 'ORGANIZATION', label: '组织权限', description: '查看成员信息与身份菜单权限' },
-  { code: 'ACTIVITIES', label: '活动管理', description: '查看活动台账与宣传拆分' },
+  { code: 'ORGANIZATION', label: '组织成员', description: '查看成员信息与身份菜单权限' },
+  { code: 'ACTIVITIES', label: '宣传需求', description: '提交、受理与跟踪宣传需求' },
   { code: 'CALENDAR', label: '宣传日历', description: '预览全员共享的宣传排期' },
-  { code: 'PUBLISH_TASK', label: '发布任务', description: '主席部长创建草稿，辅导员正式发布' },
+  { code: 'PUBLISH_TASK', label: '任务编排', description: '主席部长拆解需求并发布到宣传日历' },
   { code: 'TASKS', label: '任务中心', description: '查看和推进任务执行流程' },
-  { code: 'WORKHOURS', label: '工时管理', description: '查看、填报或审核任务工时' },
+  { code: 'WORKHOURS', label: '工作积分', description: '查看、填报或审核任务工作积分' },
   { code: 'REPORTS', label: '统计报表', description: '查看任务与工作量统计' },
   { code: 'SETTINGS', label: '流程配置', description: '查看流程节点和业务规则' },
 ]
@@ -44,12 +44,12 @@ export const MENU_PERMISSION_OPTIONS: Array<{
 export function getDefaultMenuPermissions(role: User['role']): MenuPermissionCode[] {
   switch (role) {
     case 'COUNSELOR':
-      return MENU_PERMISSION_OPTIONS.map((item) => item.code)
+      return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS']
     case 'MINISTER':
       return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS']
     case 'LEADER':
     case 'CORE_MEMBER':
-      return ['CALENDAR', 'TASKS', 'WORKHOURS']
+      return ['ORGANIZATION', 'CALENDAR', 'TASKS', 'WORKHOURS']
     default:
       return ['CALENDAR', 'TASKS']
   }
@@ -110,6 +110,12 @@ export function normalizeTask(task: Task): Task {
 }
 
 export function normalizeUser(user: User): User {
+  const requiredPermissions: MenuPermissionCode[] = [
+    'ORGANIZATION',
+    'CALENDAR',
+    ...(user.role === 'MINISTER' ? ['PUBLISH_TASK' as const] : []),
+    ...(user.role === 'LEADER' ? ['WORKHOURS' as const] : []),
+  ]
   return {
     ...user,
     identityTag: normalizeIdentityTag(user.identityTag, user.role),
@@ -117,7 +123,7 @@ export function normalizeUser(user: User): User {
     managedGroups: user.managedGroups ?? [],
     groupIds: user.groupIds ?? [],
     menuPermissions: user.menuPermissions?.length
-      ? [...new Set<MenuPermissionCode>(['CALENDAR', ...user.menuPermissions])]
+      ? [...new Set<MenuPermissionCode>([...requiredPermissions, ...user.menuPermissions])]
       : getDefaultMenuPermissions(user.role),
   }
 }
@@ -185,7 +191,7 @@ export function buildDashboardMetrics(
       trend: '等待补齐任务归档信息',
     },
     {
-      label: '待审工时',
+      label: '待审工作积分',
       value: String(workHourItems.filter((item) => item.reviewStatus === '待审核').length),
       trend: '审核后纳入成员工作量统计',
     },
@@ -197,14 +203,14 @@ export function getRoleCapabilities(role?: User['role']): RoleCapabilities {
     case 'COUNSELOR':
       return {
         canCreateDraft: false,
-        canPublishTask: true,
-        canAssignGroup: true,
+        canPublishTask: false,
+        canAssignGroup: false,
         canAssignMember: false,
         canReviewWorkHours: true,
         canSubmitWorkHours: false,
         canArchiveTasks: false,
-        canReopenTasks: true,
-        canManageProgress: true,
+        canReopenTasks: false,
+        canManageProgress: false,
         canManageActivities: true,
         canViewOrganization: true,
         canViewReports: true,
@@ -213,7 +219,7 @@ export function getRoleCapabilities(role?: User['role']): RoleCapabilities {
     case 'MINISTER':
       return {
         canCreateDraft: true,
-        canPublishTask: false,
+        canPublishTask: true,
         canAssignGroup: true,
         canAssignMember: true,
         canReviewWorkHours: true,
@@ -238,7 +244,7 @@ export function getRoleCapabilities(role?: User['role']): RoleCapabilities {
         canReopenTasks: false,
         canManageProgress: true,
         canManageActivities: false,
-        canViewOrganization: false,
+        canViewOrganization: true,
         canViewReports: false,
         canViewSettings: false,
       }
@@ -254,7 +260,7 @@ export function getRoleCapabilities(role?: User['role']): RoleCapabilities {
         canReopenTasks: false,
         canManageProgress: true,
         canManageActivities: false,
-        canViewOrganization: false,
+        canViewOrganization: role === 'CORE_MEMBER',
         canViewReports: false,
         canViewSettings: false,
       }

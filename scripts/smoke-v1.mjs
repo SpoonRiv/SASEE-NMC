@@ -173,6 +173,68 @@ async function expectFailure(path, options, expectedStatus) {
   return result.payload.data
 }
 
+async function requestCsv(path) {
+  const response = await fetch(`${baseUrl}${path}`)
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  return {
+    status: response.status,
+    headers: response.headers,
+    bytes,
+    text: new TextDecoder('utf-8').decode(bytes),
+  }
+}
+
+function parseCsv(source) {
+  const rows = []
+  let row = []
+  let cell = ''
+  let quoted = false
+  let index = source.startsWith('\uFEFF') ? 1 : 0
+  while (index < source.length) {
+    const current = source[index]
+    if (quoted) {
+      if (current === '"' && source[index + 1] === '"') {
+        cell += '"'
+        index += 2
+        continue
+      }
+      if (current === '"') {
+        quoted = false
+        index += 1
+        continue
+      }
+      cell += current
+      index += 1
+      continue
+    }
+    if (current === '"') {
+      quoted = true
+    } else if (current === ',') {
+      row.push(cell)
+      cell = ''
+    } else if (current === '\r' && source[index + 1] === '\n') {
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+      index += 1
+    } else if (current === '\n') {
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+    } else {
+      cell += current
+    }
+    index += 1
+  }
+  if (cell || row.length) {
+    row.push(cell)
+    rows.push(row)
+  }
+  return rows
+}
+
 function findUser(bootstrap, studentNo, role) {
   const user = bootstrap.users.find((candidate) => candidate.studentNo === studentNo)
   assert(user, `bootstrap 中缺少真实账号 ${studentNo}。`)
@@ -446,11 +508,18 @@ async function runSmokeTest() {
   )
   assert(bootstrap.organization.rolePermissions?.length === 4, 'bootstrap 应返回四类身份权限。')
   const ministerPermissions = bootstrap.organization.rolePermissions
-    .find((item) => item.role === 'MINISTER')?.menuPermissions
+    .find((item) => item.role === 'MINISTER')?.menuPermissions ?? []
   const counselorPermissions = bootstrap.organization.rolePermissions
-    .find((item) => item.role === 'COUNSELOR')?.menuPermissions
-  assert(ministerPermissions?.includes('CALENDAR') && ministerPermissions.includes('PUBLISH_TASK'), '主席部长缺少日历或建草稿权限。')
-  assert(counselorPermissions?.includes('PUBLISH_TASK'), '辅导员缺少正式发布任务权限。')
+    .find((item) => item.role === 'COUNSELOR')?.menuPermissions ?? []
+  assert(
+    ministerPermissions.includes('CALENDAR') && ministerPermissions.includes('PUBLISH_TASK') &&
+      ministerPermissions.includes('ORGANIZATION'),
+    '主席部长缺少日历、建草稿或组织层级权限。',
+  )
+  assert(
+    !counselorPermissions.includes('PUBLISH_TASK') && counselorPermissions.includes('ORGANIZATION'),
+    '辅导员不应拥有发布任务权限，且仍应保留组织层级权限。',
+  )
   const rosterUsers = bootstrap.users.filter((user) => user.organization === '本科学生会')
   assert(rosterUsers.length === 40, `本科学生会名册应为 40 人，实际为 ${rosterUsers.length} 人。`)
   assert(bootstrap.users.length === 42, `包含辅导员的活动账号应为 42 个，实际为 ${bootstrap.users.length} 个。`)
@@ -473,6 +542,153 @@ async function runSmokeTest() {
     ministerUsers.every((user) => JSON.stringify(user.menuPermissions) === JSON.stringify(ministerUsers[0].menuPermissions)),
     '同一身份成员必须继承相同菜单权限。',
   )
+  assert(
+    bootstrap.users.filter((user) => user.role === 'COUNSELOR')
+      .every((user) => !user.menuPermissions.includes('PUBLISH_TASK')),
+    '所有辅导员账号都必须移除 PUBLISH_TASK。',
+  )
+
+  step('验证组长工作积分导出权限、当前成员范围和固定菜单权限')
+  const initialLeaderPermissions = bootstrap.organization.rolePermissions
+    .find((item) => item.role === 'LEADER')?.menuPermissions ?? []
+  assert(initialLeaderPermissions.includes('WORKHOURS'), '组长身份必须固定拥有 WORKHOURS 菜单权限。')
+  assert(initialLeaderPermissions.includes('ORGANIZATION'), '组长身份必须固定拥有 ORGANIZATION 菜单权限。')
+  const initialCorePermissions = bootstrap.organization.rolePermissions
+    .find((item) => item.role === 'CORE_MEMBER')?.menuPermissions ?? []
+  assert(initialCorePermissions.includes('ORGANIZATION'), '普通成员必须固定拥有 ORGANIZATION 菜单权限。')
+  const mandatoryLeaderPermissions = await expectSuccess('/api/roles/LEADER/permissions', {
+    method: 'PATCH',
+    body: { permissionCodes: 'CALENDAR', operatorId: counselor.id },
+  })
+  assert(mandatoryLeaderPermissions.menuPermissions.includes('WORKHOURS'), '权限更新不能移除组长 WORKHOURS 权限。')
+  assert(mandatoryLeaderPermissions.menuPermissions.includes('ORGANIZATION'), '权限更新不能移除全员 ORGANIZATION 权限。')
+  const mandatoryCorePermissions = await expectSuccess('/api/roles/CORE_MEMBER/permissions', {
+    method: 'PATCH',
+    body: { permissionCodes: 'CALENDAR', operatorId: counselor.id },
+  })
+  assert(mandatoryCorePermissions.menuPermissions.includes('ORGANIZATION'), '权限更新不能移除普通成员 ORGANIZATION 权限。')
+  const mandatoryMinisterPermissions = await expectSuccess('/api/roles/MINISTER/permissions', {
+    method: 'PATCH',
+    body: { permissionCodes: 'CALENDAR', operatorId: counselor.id },
+  })
+  assert(mandatoryMinisterPermissions.menuPermissions.includes('ORGANIZATION'), '权限更新不能移除主席部长 ORGANIZATION 权限。')
+  assert(mandatoryMinisterPermissions.menuPermissions.includes('PUBLISH_TASK'), '权限更新不能移除主席部长 PUBLISH_TASK 权限。')
+  await expectSuccess('/api/roles/LEADER/permissions', {
+    method: 'PATCH',
+    body: { permissionCodes: initialLeaderPermissions.join('|'), operatorId: counselor.id },
+  })
+  await expectSuccess('/api/roles/CORE_MEMBER/permissions', {
+    method: 'PATCH',
+    body: { permissionCodes: initialCorePermissions.join('|'), operatorId: counselor.id },
+  })
+  await expectSuccess('/api/roles/MINISTER/permissions', {
+    method: 'PATCH',
+    body: { permissionCodes: ministerPermissions.join('|'), operatorId: counselor.id },
+  })
+  runTemporarySql(`
+    DELETE FROM role_menu_permissions
+    WHERE permission_code='ORGANIZATION' OR (role='LEADER' AND permission_code='WORKHOURS')
+       OR (role='MINISTER' AND permission_code='PUBLISH_TASK');
+    DELETE FROM user_menu_permissions
+    WHERE (permission_code='PUBLISH_TASK' AND user_id IN (SELECT id FROM users WHERE role='MINISTER'));
+    INSERT OR IGNORE INTO role_menu_permissions(role,permission_code) VALUES('COUNSELOR','PUBLISH_TASK');
+    INSERT OR IGNORE INTO user_menu_permissions(user_id,permission_code)
+    SELECT id,'PUBLISH_TASK' FROM users WHERE role='COUNSELOR';
+  `)
+  await stopBackend()
+  await startBackend()
+  const repairedRolePermissions = (await expectSuccess('/api/dashboard/bootstrap')).organization.rolePermissions
+  const repairedLeaderPermissions = repairedRolePermissions
+    .find((item) => item.role === 'LEADER')?.menuPermissions ?? []
+  assert(repairedLeaderPermissions.includes('WORKHOURS'), '后端启动应自动补回组长 WORKHOURS 权限。')
+  assert(
+    ['COUNSELOR', 'MINISTER', 'LEADER', 'CORE_MEMBER'].every((role) =>
+      repairedRolePermissions.find((item) => item.role === role)?.menuPermissions.includes('ORGANIZATION')),
+    '后端启动应自动补回四类身份的 ORGANIZATION 权限。',
+  )
+  assert(
+    repairedRolePermissions.find((item) => item.role === 'MINISTER')?.menuPermissions.includes('PUBLISH_TASK'),
+    '后端启动应自动补回主席部长 PUBLISH_TASK 权限。',
+  )
+  assert(
+    !repairedRolePermissions.find((item) => item.role === 'COUNSELOR')?.menuPermissions.includes('PUBLISH_TASK') &&
+      runTemporarySql(`SELECT COUNT(*) FROM user_menu_permissions p JOIN users u ON u.id=p.user_id
+        WHERE u.role='COUNSELOR' AND p.permission_code='PUBLISH_TASK';`) === '0',
+    '后端启动应清理辅导员角色及账号残留的 PUBLISH_TASK 权限。',
+  )
+
+  await expectFailure(`/api/work-points/export?operatorId=${coreMember.id}`, undefined, 403)
+  await expectFailure(`/api/work-points/export?operatorId=${initialReviewer.id}`, undefined, 403)
+
+  const exportResponse = await requestCsv(`/api/work-points/export?operatorId=${leader.id}`)
+  assert(exportResponse.status === 200, `组长导出工作积分应返回 200，实际为 ${exportResponse.status}。`)
+  assert(
+    exportResponse.bytes[0] === 0xef && exportResponse.bytes[1] === 0xbb && exportResponse.bytes[2] === 0xbf,
+    '工作积分 CSV 必须包含 UTF-8 BOM。',
+  )
+  assert(exportResponse.headers.get('content-type')?.startsWith('text/csv'), '工作积分导出类型应为 text/csv。')
+  assert(exportResponse.headers.get('content-disposition')?.includes('attachment;'), '工作积分导出缺少附件响应头。')
+  const exportRows = parseCsv(exportResponse.text)
+  assert(
+    JSON.stringify(exportRows[0]) === JSON.stringify([
+      '工作组', '志愿者编号', '姓名', '学号/工号', '组织', '岗位',
+      '累计填报工作积分', '累计有效工作积分', '待审核工作积分', '已驳回工作积分', '记录数', '参与任务数',
+    ]),
+    '工作积分 CSV 表头不完整。',
+  )
+  const exportedDataRows = exportRows.slice(1)
+  const mobileMemberRows = exportedDataRows.filter((row) => row[0] === mobileGroup.name)
+  const currentMobileMembers = bootstrap.users.filter(
+    (user) => user.role === 'CORE_MEMBER' && user.groupIds.includes(mobileGroup.id),
+  )
+  assert(mobileMemberRows.length === currentMobileMembers.length, '导出必须为机动组每名当前成员保留一行。')
+  assert(
+    currentMobileMembers.every((user) => mobileMemberRows.some((row) => row[3] === user.studentNo)),
+    '工作积分导出遗漏了当前零积分或有积分成员。',
+  )
+  assert(mobileMemberRows.some((row) => Number(row[6]) === 0 && Number(row[10]) === 0), '零积分成员必须保留一行。')
+  assert(exportedDataRows.every((row) => leader.managedGroups.includes(row[0])), '组长导出包含了未负责工作组。')
+  const outsideMember = bootstrap.users.find(
+    (user) => user.role === 'CORE_MEMBER' && !user.groupIds.includes(mobileGroup.id),
+  )
+  assert(outsideMember && !exportedDataRows.some((row) => row[3] === outsideMember.studentNo), '导出泄露了其他组成员。')
+
+  const expectedCorePoints = runTemporarySql(`
+    SELECT COALESCE(SUM(w.hours),0),
+           COALESCE(SUM(CASE WHEN w.review_status='已通过' THEN w.credited_hours ELSE 0 END),0),
+           COALESCE(SUM(CASE WHEN w.review_status='待审核' THEN w.hours ELSE 0 END),0),
+           COALESCE(SUM(CASE WHEN w.review_status='已驳回' THEN w.hours ELSE 0 END),0),
+           COUNT(w.id),COUNT(DISTINCT w.task_id)
+    FROM work_hours w JOIN tasks t ON t.id=w.task_id
+    WHERE w.user_id=${coreMember.id} AND t.group_id=${mobileGroup.id};
+  `).split('|').map(Number)
+  const exportedCorePoints = mobileMemberRows.find((row) => row[3] === coreMember.studentNo)
+  assert(exportedCorePoints, '导出缺少用于核对积分口径的机动组成员。')
+  assert(
+    expectedCorePoints.every((value, index) => Number(exportedCorePoints[index + 6]) === value),
+    '导出的填报、有效、待审、驳回、记录或任务统计口径不正确。',
+  )
+
+  const additionalManagedGroup = bootstrap.workGroups.find((group) =>
+    !leader.managedGroups.includes(group.name) && bootstrap.users.some(
+      (user) => user.role === 'CORE_MEMBER' && user.groupIds.includes(group.id),
+    ))
+  assert(additionalManagedGroup, '缺少用于验证组长多工作组导出的测试组。')
+  const escapedAdditionalGroup = additionalManagedGroup.name.replaceAll("'", "''")
+  runTemporarySql(`INSERT INTO managed_groups(user_id,group_name,sort_order)
+    VALUES(${leader.id},'${escapedAdditionalGroup}',99);`)
+  const multiGroupRows = parseCsv((await requestCsv(`/api/work-points/export?operatorId=${leader.id}`)).text).slice(1)
+  assert(multiGroupRows.some((row) => row[0] === additionalManagedGroup.name), '导出未覆盖组长负责的全部工作组。')
+  runTemporarySql(`DELETE FROM managed_groups WHERE user_id=${leader.id} AND group_name='${escapedAdditionalGroup}';`)
+
+  const noGroupLeader = bootstrap.users.find((user) => user.role === 'LEADER' && user.id !== leader.id)
+  assert(noGroupLeader?.managedGroups.length, '缺少用于验证无负责组错误的组长账号。')
+  runTemporarySql(`DELETE FROM managed_groups WHERE user_id=${noGroupLeader.id};`)
+  await expectFailure(`/api/work-points/export?operatorId=${noGroupLeader.id}`, undefined, 400)
+  noGroupLeader.managedGroups.forEach((groupName, index) => {
+    runTemporarySql(`INSERT INTO managed_groups(user_id,group_name,sort_order)
+      VALUES(${noGroupLeader.id},'${groupName.replaceAll("'", "''")}',${index + 1});`)
+  })
 
   step('验证活动发布日期拒绝时分并按日保存')
   await expectFailure('/api/activities', {
@@ -499,11 +715,59 @@ async function runSmokeTest() {
       actualPublishTime: '2030-08-11',
       ownerName: counselor.name,
       summary: '活动发布日期只保存到日。',
-      operatorId: counselor.id,
+      operatorId: initialReviewer.id,
     },
   })
   assert(datedActivity.plannedPublishTime === '2030-08-10', '活动计划发布日期保存精度不正确。')
   assert(datedActivity.actualPublishTime === '2030-08-11', '活动实际发布日期保存精度不正确。')
+
+  step('验证辅导员只能登记和维护本人发起的宣传需求')
+  const counselorDemandBody = {
+    title: '辅导员宣传需求边界测试',
+    organization: activity.organization,
+    columnName: '需求测试',
+    status: '已归档',
+    plannedPublishTime: '2030-08-12',
+    ownerName: counselor.name,
+    summary: '需求方只提交需求，不维护任务或实际发布日期。',
+    operatorId: counselor.id,
+  }
+  await expectFailure('/api/activities', {
+    method: 'POST',
+    body: { ...counselorDemandBody, ownerName: secondCounselor.name },
+  }, 403)
+  await expectFailure('/api/activities', {
+    method: 'POST',
+    body: { ...counselorDemandBody, actualPublishTime: '2030-08-13' },
+  }, 403)
+  const counselorDemand = await expectSuccess('/api/activities', {
+    method: 'POST',
+    body: counselorDemandBody,
+  })
+  assert(
+    counselorDemand.ownerName === counselor.name && counselorDemand.status === '待处理' && !counselorDemand.actualPublishTime,
+    '辅导员新需求必须以本人为需求方、固定为待处理且不含实际发布日期。',
+  )
+  await expectFailure(`/api/activities/${counselorDemand.id}`, {
+    method: 'PATCH',
+    body: { title: '越权修改他人需求', operatorId: secondCounselor.id },
+  }, 403)
+  const counselorDemandUpdated = await expectSuccess(`/api/activities/${counselorDemand.id}`, {
+    method: 'PATCH',
+    body: {
+      title: '辅导员宣传需求边界测试（补充）',
+      ownerName: secondCounselor.name,
+      status: '已归档',
+      actualPublishTime: '2030-08-13',
+      operatorId: counselor.id,
+    },
+  })
+  assert(
+    counselorDemandUpdated.title.endsWith('（补充）') &&
+      counselorDemandUpdated.ownerName === counselor.name &&
+      counselorDemandUpdated.status === '待处理' && !counselorDemandUpdated.actualPublishTime,
+    '辅导员补充本人需求时必须保留负责人、受理状态和实际发布日期。',
+  )
 
   const suffix = Date.now()
   const overdueTaskName = `V1 跨组逾期测试 ${suffix}`
@@ -527,7 +791,71 @@ async function runSmokeTest() {
     },
   }, 400)
 
-  step('验证辅导员只分配工作组，主席部长可任意选组与执行人')
+  step('验证多工作组草稿原子拆分为彼此独立的子任务')
+  const batchTaskName = `V1 多工作组子任务 ${suffix}`
+  const batchDraftBody = {
+    activityId: activity.id,
+    publishDate: localDate(1),
+    taskName: batchTaskName,
+    description: '同一宣传事项按工作组拆成独立子任务。',
+    taskType: '协同宣传',
+    deadline: localDateTime(24),
+    needWorkHour: true,
+    priority: '高',
+    performanceWeight: 1.5,
+    operatorId: initialReviewer.id,
+  }
+  await expectFailure('/api/tasks/drafts/batch', {
+    method: 'POST',
+    body: { ...batchDraftBody, groupSpec: mobileGroup.name },
+  }, 400)
+  const tasksBeforeRejectedBatch = Number(runTemporarySql('SELECT COUNT(*) FROM tasks;'))
+  await expectFailure('/api/tasks/drafts/batch', {
+    method: 'POST',
+    body: { ...batchDraftBody, groupSpec: `${mobileGroup.name}|${crossOrganizationGroupName}` },
+  }, 400)
+  assert(
+    Number(runTemporarySql('SELECT COUNT(*) FROM tasks;')) === tasksBeforeRejectedBatch,
+    '批量草稿任一工作组校验失败时不能留下部分任务。',
+  )
+  const batchDrafts = await expectSuccess('/api/tasks/drafts/batch', {
+    method: 'POST',
+    body: { ...batchDraftBody, groupSpec: `${mobileGroup.name}|${designGroup.name}|${mobileGroup.name}` },
+  })
+  assert(Array.isArray(batchDrafts) && batchDrafts.length === 2, '重复工作组去重后应返回两个子任务。')
+  assert(
+    new Set(batchDrafts.map((task) => task.groupName)).size === 2 &&
+      batchDrafts.some((task) => task.groupName === mobileGroup.name) &&
+      batchDrafts.some((task) => task.groupName === designGroup.name),
+    '批量草稿未按工作组分别创建任务。',
+  )
+  assert(
+    batchDrafts.every((task) => task.publicationStatus === '草稿' && task.status === '待分配' &&
+      task.participants.length === 0 && task.assigneeName === ''),
+    '批量子任务必须以无参与人、无主要负责人的待分配草稿创建。',
+  )
+  const batchTaskIds = batchDrafts.map((task) => task.id)
+  assert(
+    Number(runTemporarySql(`SELECT COUNT(*) FROM task_audit_logs WHERE task_id IN (${batchTaskIds.join(',')}) AND action='创建草稿';`)) === 2,
+    '每个批量子任务都必须生成创建草稿审计记录。',
+  )
+  const mobileBatchDraft = batchDrafts.find((task) => task.groupName === mobileGroup.name)
+  const designBatchDraft = batchDrafts.find((task) => task.groupName === designGroup.name)
+  const assignedBatchDraft = await expectSuccess(`/api/tasks/${mobileBatchDraft.id}/assignment`, {
+    method: 'PATCH',
+    body: {
+      groupName: mobileGroup.name,
+      participantSpec: `${coreMember.id}~负责机动组子任务`,
+      primaryAssigneeId: coreMember.id,
+      operatorId: initialReviewer.id,
+    },
+  })
+  const unchangedBatchDraft = (await expectSuccess('/api/dashboard/bootstrap')).tasks
+    .find((task) => task.id === designBatchDraft.id)
+  assert(assignedBatchDraft.participants.length === 1, '批量子任务应能独立配置参与人。')
+  assert(unchangedBatchDraft?.participants.length === 0, '配置一个子任务不应影响另一个工作组子任务。')
+
+  step('验证辅导员不得分配任务，主席部长仅可在本组织选组与执行人')
   const crossGroupDraft = await expectSuccess('/api/tasks/drafts', {
     method: 'POST',
     body: {
@@ -547,12 +875,27 @@ async function runSmokeTest() {
   })
   const overdueTaskId = crossGroupDraft.task?.id
   assert(overdueTaskId && crossGroupDraft.task.publicationStatus === '草稿', '跨组任务草稿创建失败。')
-  const counselorGrouped = await expectSuccess(`/api/tasks/${overdueTaskId}/assignment`, {
+  const foreignMinisterId = 9901
+  runTemporarySql(`INSERT INTO users(
+      id,name,student_no,login_name,password_hash,phone,role,post_name,identity_tag,organization,status
+    ) VALUES(
+      ${foreignMinisterId},'异组织部长','V1-FOREIGN-MINISTER','V1-FOREIGN-MINISTER',
+      '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92',
+      '','MINISTER','研会宣传部部长','主席部长','研究生会','ACTIVE'
+    );`)
+  await expectFailure(`/api/tasks/${overdueTaskId}/assignment`, {
+    method: 'PATCH',
+    body: {
+      groupName: temporaryGroupName,
+      participantSpec: `${alternateMinister.id}~异组织越权验证`,
+      primaryAssigneeId: alternateMinister.id,
+      operatorId: foreignMinisterId,
+    },
+  }, 403)
+  await expectFailure(`/api/tasks/${overdueTaskId}/assignment`, {
     method: 'PATCH',
     body: { groupName: temporaryGroupName, operatorId: counselor.id },
-  })
-  assert(counselorGrouped.groupName === temporaryGroupName, '辅导员应可选择工作组。')
-  assert(counselorGrouped.participants.length === 0, '辅导员只分组时不应产生执行人。')
+  }, 403)
   const crossGroupSpec = `${alternateMinister.id}~负责临时跨组流程验证`
   await expectFailure(`/api/tasks/${overdueTaskId}/assignment`, {
     method: 'PATCH',
@@ -572,20 +915,28 @@ async function runSmokeTest() {
       operatorId: initialReviewer.id,
     },
   })
-  assert(ministerCrossGroupAssigned.groupName === temporaryGroupName, '主席部长应能选择任意已维护工作组。')
+  assert(ministerCrossGroupAssigned.groupName === temporaryGroupName, '主席部长应能选择本组织任意已维护工作组。')
   assert(ministerCrossGroupAssigned.participants[0]?.userId === alternateMinister.id, '跨组执行人保存失败。')
   await expectFailure(`/api/tasks/${overdueTaskId}/publish`, {
     method: 'POST',
-    body: { publishDate: localDate(), operatorId: initialReviewer.id },
+    body: { publishDate: localDate(), operatorId: counselor.id },
+  }, 403)
+  await expectFailure(`/api/tasks/${overdueTaskId}/publish`, {
+    method: 'POST',
+    body: { publishDate: localDate(), operatorId: foreignMinisterId },
   }, 403)
   const publishedCrossGroup = await expectSuccess(`/api/tasks/${overdueTaskId}/publish`, {
     method: 'POST',
-    body: { publishDate: localDate(), operatorId: counselor.id },
+    body: { publishDate: localDate(), operatorId: initialReviewer.id },
   })
-  assert(publishedCrossGroup.task?.publicationStatus === '已发布', '辅导员未能发布跨组草稿。')
+  assert(publishedCrossGroup.task?.publicationStatus === '已发布', '主席部长未能发布跨组草稿。')
   await expectFailure('/api/tasks/publish', {
     method: 'POST',
     body: { activityId: activity.id, publishDate: localDate(), taskName: '禁止辅导员直接建正式任务', operatorId: counselor.id },
+  }, 403)
+  await expectFailure('/api/tasks/publish', {
+    method: 'POST',
+    body: { activityId: activity.id, publishDate: localDate(), taskName: '禁止绕过草稿直接建正式任务', operatorId: initialReviewer.id },
   }, 400)
 
   const participantSpec = `${leader.id}~负责进度跟进|${coreMember.id}~负责成果制作与工时填报`
@@ -643,21 +994,30 @@ async function runSmokeTest() {
   assert(assignedTask.participants.length === 2, '部长分配后应有两名参与人。')
   assert(assignedTask.participants.some((item) => item.userId === coreMember.id && item.isPrimary), '骨干应为主要负责人。')
 
-  step('验证部长不得正式发布，辅导员发布后自动生成日历')
+  step('验证辅导员不得正式发布，主席部长发布后自动生成日历')
   await expectFailure(`/api/tasks/${taskId}/publish`, {
     method: 'POST',
-    body: { publishDate: localDate(1), operatorId: initialReviewer.id },
+    body: { publishDate: localDate(1), operatorId: counselor.id },
   }, 403)
   const published = await expectSuccess(`/api/tasks/${taskId}/publish`, {
     method: 'POST',
-    body: { publishDate: localDate(1), operatorId: counselor.id },
+    body: { publishDate: localDate(1), operatorId: initialReviewer.id },
   })
-  assert(published.task?.publicationStatus === '已发布', '辅导员发布后任务状态不正确。')
+  assert(published.task?.publicationStatus === '已发布', '主席部长发布后任务状态不正确。')
   assert(published.calendarEntry?.taskName === taskName, '正式发布未自动生成对应日历。')
+  assert(published.calendarEntry?.publishedByRole === 'MINISTER', '宣传日历发布身份必须记录为主席部长。')
   const calendarEntryId = published.calendarEntry?.id
   assert(calendarEntryId, '正式发布后未返回日历编号。')
 
   step('验证日历只接受日期，并联动更新任务预计发布日期')
+  await expectFailure(`/api/calendar/${calendarEntryId}`, {
+    method: 'PATCH',
+    body: { publishDate: localDate(6), operatorId: counselor.id },
+  }, 403)
+  await expectFailure(`/api/calendar/${calendarEntryId}`, {
+    method: 'PATCH',
+    body: { publishDate: localDate(6), operatorId: foreignMinisterId },
+  }, 403)
   await expectFailure(`/api/calendar/${calendarEntryId}`, {
     method: 'PATCH',
     body: { publishDate: `${localDate(6)} 18:00`, operatorId: secondReviewer.id },
@@ -673,6 +1033,12 @@ async function runSmokeTest() {
       runTemporarySql(`SELECT publish_date FROM calendar_entries WHERE id=${calendarEntryId};`) === linkedPublishDate,
     '日历日期未同时联动到任务和日历记录。',
   )
+  runTemporarySql(`DELETE FROM users WHERE id=${foreignMinisterId};`)
+
+  await expectFailure(`/api/tasks/${taskId}/status`, {
+    method: 'PATCH',
+    body: { status: '待填报工时', operatorId: counselor.id },
+  }, 403)
 
   step('验证分配、临期、逾期通知及读取权限')
   const initialNotifications = await expectSuccess('/api/notifications')
@@ -762,10 +1128,26 @@ async function runSmokeTest() {
     '成果审核历史的审核人顺序不正确。',
   )
   assert(finallyPassed.counselorDecision === '未操作', '辅导员默认状态应为未操作。')
+  await expectFailure(`/api/submissions/${revisedSubmission.id}/review`, {
+    method: 'PATCH',
+    body: { decision: '待定', comment: '辅导员不再参与成果审核。', operatorId: counselor.id },
+  }, 403)
+  const passedWithoutCounselorReview = (await expectSuccess('/api/dashboard/bootstrap')).submissions
+    .find((item) => item.id === revisedSubmission.id)
+  assert(
+    passedWithoutCounselorReview?.counselorDecision === '未操作' &&
+      passedWithoutCounselorReview.reviews?.length === 2,
+    '拒绝辅导员成果审核后，不应写入 counselor_decision 或新增审核历史。',
+  )
+  assert(
+    !(await expectSuccess('/api/notifications')).some((item) =>
+      item.taskId === taskId && item.type === 'RESULT_OPTIONAL_COUNSELOR_REVIEW'),
+    '成果二审通过后不应再生成辅导员可选审核通知。',
+  )
   const taskAfterReview = (await expectSuccess('/api/tasks')).find((item) => item.id === taskId)
   assert(taskAfterReview?.status === '待填报工时', '成果二审通过后未进入待填报工时。')
 
-  step('验证辅导员默认不阻塞，工时可直接提交并紧急代改')
+  step('验证两级成果审核完成后可直接填报工作积分并紧急代改')
   const coreHour = await expectSuccess('/api/workhours', {
     method: 'POST',
     body: {
@@ -776,11 +1158,11 @@ async function runSmokeTest() {
       operatorId: coreMember.id,
     },
   })
-  assert(coreHour.reviewStatus === '待审核', '辅导员未操作时应能直接填报工时。')
+  assert(coreHour.reviewStatus === '待审核', '两级成果审核完成后应能直接填报工作积分。')
   await expectFailure(`/api/submissions/${revisedSubmission.id}/review`, {
     method: 'PATCH',
     body: { decision: '不通过', comment: '已有工时后不得反向退回。', operatorId: counselor.id },
-  }, 400)
+  }, 403)
   await expectFailure(`/api/workhours/${coreHour.id}/appeals`, {
     method: 'POST',
     body: { requestedHours: 8, reason: '待审核记录不能申诉。', operatorId: coreMember.id },
@@ -931,7 +1313,7 @@ async function runSmokeTest() {
     body: { requestedHours: 9, reason: '已归档任务应先按流程重开。', operatorId: coreMember.id },
   }, 400)
 
-  step('验证成果提交人不得自审、辅导员可选待定不阻断')
+  step('验证成果提交人不得自审且辅导员不能参与成果审核')
   const crossSubmission = await expectSuccess(`/api/tasks/${overdueTaskId}/submissions`, {
     method: 'POST',
     body: {
@@ -953,24 +1335,28 @@ async function runSmokeTest() {
     method: 'PATCH',
     body: { decision: '通过', comment: '主席复审通过。', operatorId: secondReviewer.id },
   })
-  const optionalDecision = await expectSuccess(`/api/submissions/${crossSubmission.id}/review`, {
-    method: 'PATCH',
-    body: { decision: '待定', comment: '记录待定意见，不阻断归档。', operatorId: counselor.id },
-  })
-  assert(optionalDecision.counselorDecision === '待定', '辅导员待定意见未保存。')
-  assert(optionalDecision.reviews?.length === 3, '辅导员可选意见未加入审核历史。')
   await expectFailure(`/api/submissions/${crossSubmission.id}/review`, {
     method: 'PATCH',
-    body: { decision: '通过', comment: '辅导员可选决定只能提交一次。', operatorId: secondCounselor.id },
-  }, 400)
+    body: { decision: '待定', comment: '辅导员不再参与成果审核。', operatorId: counselor.id },
+  }, 403)
+  const crossPassedSubmission = (await expectSuccess('/api/dashboard/bootstrap')).submissions
+    .find((item) => item.id === crossSubmission.id)
+  assert(
+    crossPassedSubmission?.counselorDecision === '未操作' && crossPassedSubmission.reviews?.length === 2,
+    '旧辅导员意见字段应保留默认值，且新成果只能有两级审核历史。',
+  )
   const crossReadyTask = (await expectSuccess('/api/tasks')).find((item) => item.id === overdueTaskId)
-  assert(crossReadyTask?.status === '待整理归档', '辅导员待定不应阻断无工时任务归档。')
+  assert(crossReadyTask?.status === '待整理归档', '两级审核通过后无工作积分任务应进入待整理归档。')
   await expectSuccess(`/api/tasks/${overdueTaskId}/archive`, {
     method: 'POST',
     body: { archiveLink: 'https://example.test/archive/cross-v1', archiveTitle: '跨组任务归档', operatorId: initialReviewer.id },
   })
 
   step('验证主要负责人填写原因后重开任务并提交新版本')
+  await expectFailure(`/api/tasks/${overdueTaskId}/reopen`, {
+    method: 'POST',
+    body: { reason: '辅导员不得维护或重开任务。', operatorId: counselor.id },
+  }, 403)
   const reopenedCrossTask = await expectSuccess(`/api/tasks/${overdueTaskId}/reopen`, {
     method: 'POST',
     body: { reason: '需补充正式版成果文件。', operatorId: alternateMinister.id },
@@ -1283,7 +1669,13 @@ async function runSmokeTest() {
   assert(importedMember.volunteerNo === 'V-003', '新成员志愿者编号未持久化。')
   assert(importedManager.groupIds.length === 0 && importedManager.managedGroups.length === 0, '负责人不应绑定工作组。')
   assert(importedManager.menuPermissions.includes('ORGANIZATION'), '新负责人应继承身份菜单权限。')
-  assert(!importedMember.menuPermissions.includes('ORGANIZATION'), '普通成员不应获得组织管理权限。')
+  assert(importedMember.menuPermissions.includes('ORGANIZATION'), '普通成员应获得组织层级查看权限。')
+  assert(
+    runTemporarySql(`SELECT COUNT(*) FROM users u
+      LEFT JOIN user_menu_permissions p ON p.user_id=u.id AND p.permission_code='ORGANIZATION'
+      WHERE u.status='ACTIVE' AND p.user_id IS NULL;`) === '0',
+    '覆盖导入后兼容用户权限表也必须立即保留全员 ORGANIZATION 权限。',
+  )
   assert(
     importedBootstrap.users.filter((user) => user.organization === '本科学生会').length === 4,
     '覆盖导入后本科学生会活动账号数量不正确。',

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import {
   Bell,
-  BriefcaseBusiness,
   CalendarDays,
   ChartColumnBig,
+  ClipboardList,
   FolderKanban,
   KeyRound,
   LogOut,
@@ -11,9 +11,9 @@ import {
   MoonStar,
   Send,
   Settings2,
-  ShieldCheck,
   SunMedium,
   TimerReset,
+  UsersRound,
   X,
 } from '@lucide/vue'
 import { computed, markRaw, onUnmounted, reactive, ref, watch } from 'vue'
@@ -22,6 +22,7 @@ import automationCollegeLogo from '@/assets/branding/automation-college-logo.png
 import AppBrandHeader from '@/components/common/AppBrandHeader.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useAppStore } from '@/stores/app'
+import { displayBusinessText } from '@/utils/display'
 import type { MenuPermissionCode } from '@/types/domain'
 
 const route = useRoute()
@@ -43,15 +44,15 @@ const passwordForm = reactive({
 
 const menuRegistry = [
   {
-    label: '组织权限',
+    label: '组织成员',
     path: '/organization',
-    icon: markRaw(ShieldCheck),
+    icon: markRaw(UsersRound),
     permission: 'ORGANIZATION',
   },
   {
-    label: '活动管理',
+    label: '宣传需求',
     path: '/activities',
-    icon: markRaw(BriefcaseBusiness),
+    icon: markRaw(ClipboardList),
     permission: 'ACTIVITIES',
   },
   {
@@ -61,7 +62,7 @@ const menuRegistry = [
     permission: 'CALENDAR',
   },
   {
-    label: '发布任务',
+    label: '任务编排',
     path: '/publish',
     icon: markRaw(Send),
     permission: 'PUBLISH_TASK',
@@ -73,7 +74,7 @@ const menuRegistry = [
     permission: 'TASKS',
   },
   {
-    label: '工时管理',
+    label: '工作积分',
     path: '/workhours',
     icon: markRaw(TimerReset),
     permission: 'WORKHOURS',
@@ -456,14 +457,14 @@ async function handleLogout() {
             @click="openNotification(notification.id, notification.taskId)"
           >
             <div class="flex items-start justify-between gap-3">
-              <strong class="text-sm font-medium text-[color:var(--text-primary)]">{{ notification.title }}</strong>
+              <strong class="text-sm font-medium text-[color:var(--text-primary)]">{{ displayBusinessText(notification.title) }}</strong>
               <span
                 v-if="!notification.read"
                 class="mt-1 size-2 shrink-0 rounded-full bg-blue-500"
               />
             </div>
             <p class="app-text-muted mt-1.5 text-xs leading-5">
-              {{ notification.message }}
+              {{ displayBusinessText(notification.message) }}
             </p>
             <p class="app-text-soft mt-2 text-[11px]">
               {{ notification.createdAt }}

@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { Archive, ExternalLink, RotateCcw, Search, UsersRound } from '@lucide/vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
+import { displayBusinessText } from '@/utils/display'
 import type { ResultDecision, Task, TaskParticipant, TaskPublicationStatus, TaskStatus, User } from '@/types/domain'
 
 const store = useAppStore()
@@ -12,10 +13,12 @@ const selectedTaskId = ref<number | null>(Number(route.query.task) || null)
 const keyword = ref('')
 const statusFilter = ref<TaskStatus | ''>('')
 const publicationFilter = ref<TaskPublicationStatus | ''>('')
+const showCompletedTasks = ref(false)
 const actionMessage = ref('')
 const actionError = ref('')
 const actionBusy = ref(false)
 const detailPanel = ref<HTMLElement | null>(null)
+const isCounselor = computed(() => store.currentUser?.role === 'COUNSELOR')
 
 const assignmentGroup = ref('')
 const assignmentParticipants = ref<TaskParticipant[]>([])
@@ -29,23 +32,31 @@ const reviewComment = ref('')
 
 const filteredTasks = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase()
-  return store.visibleTaskItems.filter((task) => {
-    const activity = store.activities.find((item) => item.id === task.activityId)
-    const participantText = store.taskParticipants(task).map((item) => `${item.userName} ${item.division}`).join(' ')
-    const matchesKeyword = !query || [
-      task.taskName,
-      task.description ?? '',
-      task.taskType,
-      task.groupName,
-      task.assigneeName,
-      task.reviewerName,
-      activity?.title ?? '',
-      participantText,
-    ].some((value) => value.toLocaleLowerCase().includes(query))
-    return matchesKeyword &&
-      (!statusFilter.value || task.status === statusFilter.value) &&
-      (!publicationFilter.value || task.publicationStatus === publicationFilter.value)
-  })
+  return store.taskCenterItems
+    .filter((task) => {
+      if (!showCompletedTasks.value && task.status === '已完成') {
+        return false
+      }
+      const activity = store.activities.find((item) => item.id === task.activityId)
+      const participantText = store.taskParticipants(task).map((item) => `${item.userName} ${item.division}`).join(' ')
+      const matchesKeyword = !query || [
+        task.taskName,
+        task.description ?? '',
+        task.taskType,
+        task.groupName,
+        task.assigneeName,
+        task.reviewerName,
+        activity?.title ?? '',
+        participantText,
+      ].some((value) => value.toLocaleLowerCase().includes(query))
+      return matchesKeyword &&
+        (!statusFilter.value || task.status === statusFilter.value) &&
+        (!publicationFilter.value || task.publicationStatus === publicationFilter.value)
+    })
+    .sort((left, right) => {
+      const actionableOrder = Number(store.isTaskActionable(right)) - Number(store.isTaskActionable(left))
+      return actionableOrder || left.deadline.localeCompare(right.deadline) || left.id - right.id
+    })
 })
 
 const selectedTask = computed(() =>
@@ -56,54 +67,64 @@ const selectedActivity = computed(() =>
 )
 const selectedParticipants = computed(() => selectedTask.value ? store.taskParticipants(selectedTask.value) : [])
 const selectedHours = computed(() =>
-  store.workHourItems.filter((item) => item.taskId === selectedTask.value?.id),
+  store.visibleWorkHours.filter((item) => item.taskId === selectedTask.value?.id),
 )
 const latestSubmission = computed(() => selectedTask.value
   ? store.latestSubmissionForTask(selectedTask.value.id)
   : null)
 const assignmentParticipantIds = computed(() => new Set(assignmentParticipants.value.map((item) => item.userId)))
-const hasActiveFilters = computed(() => Boolean(keyword.value.trim() || statusFilter.value || publicationFilter.value))
+const hasActiveFilters = computed(() => Boolean(
+  keyword.value.trim() || statusFilter.value || publicationFilter.value || showCompletedTasks.value,
+))
 const canEditAssignment = computed(() => Boolean(
   selectedTask.value &&
   selectedTask.value.status !== '已完成' &&
+  store.currentUser?.role !== 'COUNSELOR' &&
   store.roleCapabilities.canAssignMember &&
+  (store.currentUser?.role !== 'MINISTER' ||
+    selectedActivity.value?.organization === store.currentUser.organization) &&
   (store.currentUser?.role !== 'LEADER' || store.currentUser.managedGroups.includes(selectedTask.value.groupName)),
 ))
-const canEditGroupOnly = computed(() => Boolean(
-  selectedTask.value &&
-  selectedTask.value.status !== '已完成' &&
-  store.currentUser?.role === 'COUNSELOR',
-))
-const canEditGroup = computed(() => store.roleCapabilities.canAssignGroup || canEditGroupOnly.value)
+const canEditGroup = computed(() => store.currentUser?.role === 'MINISTER')
 const canSubmitResult = computed(() => {
   const task = selectedTask.value
   const user = store.currentUser
   return Boolean(
-    task && user && task.publicationStatus === '已发布' &&
+    task && user && user.role !== 'COUNSELOR' && task.publicationStatus === '已发布' &&
     ['待提交', '退回修改'].includes(task.reviewStage ?? '待提交') &&
     store.taskParticipants(task).some((item) => item.userId === user.id || item.userName === user.name),
   )
 })
 const canReviewResult = computed(() => Boolean(
-  selectedTask.value && latestSubmission.value && store.canReviewSubmission(selectedTask.value),
+  selectedTask.value && latestSubmission.value && store.currentUser?.role === 'MINISTER' &&
+  store.canReviewSubmission(selectedTask.value),
 ))
 const canPublishDraft = computed(() => Boolean(
-  selectedTask.value?.publicationStatus === '草稿' && store.currentUser?.role === 'COUNSELOR',
+  selectedTask.value?.publicationStatus === '草稿' &&
+  store.currentUser?.role === 'MINISTER' &&
+  selectedTask.value.groupName &&
+  selectedParticipants.value.length > 0 &&
+  selectedParticipants.value.filter((participant) => participant.isPrimary).length === 1 &&
+  selectedParticipants.value.every((participant) => participant.division.trim()),
 ))
 const nextProgressStatus = computed(() => selectedTask.value ? store.nextTaskStatus(selectedTask.value) : null)
 const canAdvanceProgress = computed(() => Boolean(
   selectedTask.value?.publicationStatus === '已发布' &&
   nextProgressStatus.value &&
+  store.currentUser?.role !== 'COUNSELOR' &&
   store.roleCapabilities.canManageProgress,
 ))
 const progressActionLabel = computed(() => {
   if (nextProgressStatus.value === '进行中') return '开始推进任务'
-  if (nextProgressStatus.value === '待填报工时') return '完成执行，进入工时填报'
+  if (nextProgressStatus.value === '待填报工时') return '完成执行，进入工作积分填报'
   if (nextProgressStatus.value === '待整理归档') return '完成执行，进入归档'
   return ''
 })
 const canShowArchive = computed(() => Boolean(
-  selectedTask.value && store.currentUser?.role === 'MINISTER' && selectedTask.value.status !== '已完成',
+  selectedTask.value &&
+  store.currentUser?.role === 'MINISTER' &&
+  selectedActivity.value?.organization === store.currentUser.organization &&
+  selectedTask.value.status !== '已完成',
 ))
 const archiveReady = computed(() => Boolean(selectedTask.value && store.canArchiveTask(selectedTask.value)))
 
@@ -112,6 +133,12 @@ watch(filteredTasks, (items) => {
     selectedTaskId.value = items[0]?.id ?? null
   }
 }, { immediate: true })
+
+watch(statusFilter, (status) => {
+  if (status === '已完成') {
+    showCompletedTasks.value = true
+  }
+})
 
 watch(() => route.query.task, (taskId) => {
   const normalizedId = Number(taskId)
@@ -146,6 +173,14 @@ function resetFilters() {
   keyword.value = ''
   statusFilter.value = ''
   publicationFilter.value = ''
+  showCompletedTasks.value = false
+}
+
+function toggleCompletedTasks() {
+  showCompletedTasks.value = !showCompletedTasks.value
+  if (!showCompletedTasks.value && statusFilter.value === '已完成') {
+    statusFilter.value = ''
+  }
 }
 
 function toggleAssignmentParticipant(user: User) {
@@ -180,7 +215,7 @@ async function runAction(action: () => Promise<unknown>, successMessage: string)
     await action()
     actionMessage.value = successMessage
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : '操作失败，请稍后重试。'
+    actionError.value = error instanceof Error ? displayBusinessText(error.message) : '操作失败，请稍后重试。'
   } finally {
     actionBusy.value = false
   }
@@ -194,9 +229,9 @@ async function saveAssignment() {
     actionError.value = '请选择工作组。'
     return
   }
-  if (!canEditGroupOnly.value && (!assignmentParticipants.value.length ||
+  if (!assignmentParticipants.value.length ||
       assignmentParticipants.value.filter((item) => item.isPrimary).length !== 1 ||
-      assignmentParticipants.value.some((item) => !item.division.trim()))) {
+      assignmentParticipants.value.some((item) => !item.division.trim())) {
     actionError.value = '必须指定一名主要负责人，并填写每位参与人的分工。'
     return
   }
@@ -204,11 +239,9 @@ async function saveAssignment() {
     () => store.updateTaskAssignment(
       task.id,
       groupName,
-      canEditGroupOnly.value
-        ? []
-        : assignmentParticipants.value.map((item) => ({ ...item, division: item.division.trim() })),
+      assignmentParticipants.value.map((item) => ({ ...item, division: item.division.trim() })),
     ),
-    canEditGroupOnly.value ? '任务工作组已保存。' : '执行安排已保存。',
+    '执行安排已保存。',
   )
 }
 
@@ -256,7 +289,7 @@ async function advanceProgress() {
   const successMessage = status === '进行中'
     ? '任务已开始推进。'
     : status === '待填报工时'
-      ? '执行已完成，请参与人填报工时。'
+      ? '执行已完成，请参与人填报工作积分。'
       : '执行已完成，可整理归档。'
   await runAction(() => store.updateTaskStatus(task.id, status), successMessage)
 }
@@ -321,7 +354,7 @@ async function reopenTask() {
             :key="state.code"
             :value="state.code"
           >
-            {{ state.code }}
+            {{ displayBusinessText(state.code) }}
           </option>
         </select>
         <select
@@ -338,8 +371,19 @@ async function reopenTask() {
           </option>
         </select>
         <div class="flex flex-wrap items-center justify-end gap-2 text-xs">
-          <span class="app-tag rounded-md px-2.5 py-1.5">待办 {{ store.pendingTasks.length }}</span>
-          <span class="app-tag rounded-md px-2.5 py-1.5">已完成 {{ store.completedTaskCount }}</span>
+          <span class="app-tag rounded-md px-2.5 py-1.5">待我处理 {{ store.todoTaskCount }}</span>
+          <button
+            type="button"
+            class="inline-flex h-9 items-center justify-center rounded-md border px-3 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
+            :class="showCompletedTasks
+              ? 'border-[color:var(--accent)] bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
+              : 'border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] text-[color:var(--text-secondary)]'"
+            :aria-pressed="showCompletedTasks"
+            :disabled="store.completedTaskCount === 0"
+            @click="toggleCompletedTasks"
+          >
+            {{ showCompletedTasks ? '隐藏已完成' : '显示已完成' }} {{ store.completedTaskCount }}
+          </button>
           <button
             type="button"
             class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
@@ -356,6 +400,9 @@ async function reopenTask() {
       <section class="app-panel min-w-0 overflow-hidden md:flex md:h-full md:min-h-0 md:flex-col">
         <header class="shrink-0 border-b border-[color:var(--border-soft)] px-4 py-3 text-xs text-[color:var(--text-secondary)]">
           当前显示 {{ filteredTasks.length }} 项
+          <span v-if="!showCompletedTasks && store.completedTaskCount">
+            · 已完成任务默认隐藏
+          </span>
         </header>
         <div
           v-if="filteredTasks.length"
@@ -382,6 +429,13 @@ async function reopenTask() {
             </div>
             <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
               <StatusChip :label="task.status" />
+              <span
+                v-if="task.status !== '已完成'"
+                class="rounded px-1.5 py-0.5 text-[11px]"
+                :class="store.isTaskActionable(task)
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/35 dark:text-blue-200'
+                  : 'bg-[color:var(--surface-tertiary)] text-[color:var(--text-secondary)]'"
+              >{{ store.isTaskActionable(task) ? '待我处理' : '等待其他环节' }}</span>
               <span class="app-text-soft ml-auto">截止 {{ task.deadline.slice(0, 10) }}</span>
             </div>
           </button>
@@ -442,7 +496,7 @@ async function reopenTask() {
           </div>
           <div>
             <dt class="app-text-soft">
-              是否填工时
+              是否填工作积分
             </dt><dd class="mt-1">
               {{ selectedTask.needWorkHour ? '需要' : '不需要' }}
             </dd>
@@ -510,9 +564,9 @@ async function reopenTask() {
           <div class="mb-3 flex items-center justify-between gap-3">
             <div class="flex items-center gap-2">
               <Archive class="h-4 w-4 text-[color:var(--accent)]" /><h3 class="text-sm font-semibold">
-                工时与归档
+                工作积分与归档
               </h3>
-            </div><span class="app-tag rounded px-2 py-1 text-xs">工时 {{ selectedHours.length }} 条</span>
+            </div><span class="app-tag rounded px-2 py-1 text-xs">工作积分 {{ selectedHours.length }} 条</span>
           </div>
           <div class="grid gap-2 sm:grid-cols-2">
             <div
@@ -520,7 +574,7 @@ async function reopenTask() {
               :key="record.id"
               class="flex items-center justify-between gap-3 rounded-lg bg-[color:var(--surface-secondary)] px-3 py-2 text-xs"
             >
-              <span class="truncate">{{ record.userName }} · {{ record.workDate }}</span><span class="app-text-muted shrink-0">{{ record.hours }}h · {{ record.reviewStatus }}</span>
+              <span class="truncate">{{ record.userName }} · {{ record.workDate }}</span><span class="app-text-muted shrink-0">{{ record.hours }} 积分 · {{ record.reviewStatus }}</span>
             </div>
           </div>
           <a
@@ -544,12 +598,12 @@ async function reopenTask() {
           </h3>
 
           <details
-            v-if="canEditAssignment || canEditGroupOnly"
+            v-if="canEditAssignment"
             class="rounded-lg border border-[color:var(--border-soft)]"
             open
           >
             <summary class="cursor-pointer px-3 py-2.5 text-sm font-medium">
-              {{ canEditGroupOnly ? '调整任务工作组' : '调整工作组、参与人和分工' }}
+              {{ canEditGroup ? '调整工作组、参与人和分工' : '调整参与人和分工' }}
             </summary>
             <div class="space-y-3 border-t border-[color:var(--border-soft)] p-3">
               <select
@@ -613,7 +667,7 @@ async function reopenTask() {
                 :disabled="actionBusy"
                 @click="saveAssignment"
               >
-                {{ canEditGroupOnly && !canEditAssignment ? '保存任务工作组' : '保存执行安排' }}
+                保存执行安排
               </button>
             </div>
           </details>
@@ -659,7 +713,7 @@ async function reopenTask() {
             open
           >
             <summary class="cursor-pointer px-3 py-2.5 text-sm font-medium">
-              {{ selectedTask.reviewStage === '已通过' ? '辅导员可选成果确认' : `办理 ${selectedTask.reviewStage}` }}
+              办理 {{ selectedTask.reviewStage }}
             </summary>
             <div class="space-y-2 border-t border-[color:var(--border-soft)] p-3">
               <textarea
@@ -667,23 +721,14 @@ async function reopenTask() {
                 class="app-input min-h-20 w-full px-3 py-2 text-sm"
                 placeholder="审核意见（必填）"
               />
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   class="btn-success h-9 rounded-md text-xs"
                   :disabled="actionBusy"
                   @click="reviewResult('通过')"
                 >
-                  {{ selectedTask.reviewStage === '已通过' ? '确认' : '通过' }}
-                </button>
-                <button
-                  v-if="selectedTask.reviewStage === '已通过'"
-                  type="button"
-                  class="btn-secondary h-9 rounded-md text-xs"
-                  :disabled="actionBusy"
-                  @click="reviewResult('待定')"
-                >
-                  待定
+                  通过
                 </button>
                 <button
                   type="button"
@@ -694,12 +739,6 @@ async function reopenTask() {
                   不通过
                 </button>
               </div>
-              <p
-                v-if="selectedTask.reviewStage === '已通过'"
-                class="app-text-muted text-xs"
-              >
-                辅导员未操作、确认或待定都不阻塞后续；选择“不通过”会退回参与人重新提交成果。
-              </p>
             </div>
           </details>
 
@@ -710,7 +749,7 @@ async function reopenTask() {
             :disabled="actionBusy"
             @click="publishDraft"
           >
-            辅导员确认并正式发布
+            发布到宣传日历
           </button>
 
           <button
@@ -735,7 +774,7 @@ async function reopenTask() {
                 v-if="!archiveReady"
                 class="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
               >
-                任务需先进入“待整理归档”，需要工时时还应确保所有参与人的工时均审核通过。
+                任务需先进入“待整理归档”，需要工作积分时还应确保所有参与人的工作积分均审核通过。
               </p>
               <input
                 v-model="archiveTitle"
@@ -796,10 +835,12 @@ async function reopenTask() {
             {{ actionError }}
           </p>
           <p
-            v-if="!canEditAssignment && !canPublishDraft && !canAdvanceProgress && !canShowArchive && !store.canReopenTask(selectedTask)"
+            v-if="!canEditAssignment && !canSubmitResult && !canReviewResult && !canPublishDraft && !canAdvanceProgress && !canShowArchive && !store.canReopenTask(selectedTask)"
             class="app-text-muted rounded-md bg-[color:var(--surface-secondary)] px-3 py-2 text-xs"
           >
-            当前账号在此任务上没有可办理操作。
+            {{ isCounselor
+              ? '辅导员在任务中心仅查看进度；工作积分审核请前往“工作积分”。'
+              : '当前账号在此任务上没有可办理操作。' }}
           </p>
         </section>
       </article>

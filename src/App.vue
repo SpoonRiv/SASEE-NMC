@@ -21,7 +21,7 @@ onMounted(() => {
         正在加载业务数据
       </p>
       <p class="app-text-muted mt-2 text-sm">
-        请稍候，系统正在整理任务、工时和归档信息。
+        请稍候，系统正在整理任务、工作积分和归档信息。
       </p>
     </div>
   </div>

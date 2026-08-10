@@ -47,7 +47,7 @@ function studentUser(
     groupIds: groupNames.map((groupName) => WORK_GROUP_IDS[groupName]),
     menuPermissions: role === 'MINISTER'
       ? ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS']
-      : ['CALENDAR', 'TASKS', 'WORKHOURS'],
+      : ['ORGANIZATION', 'CALENDAR', 'TASKS', 'WORKHOURS'],
   }
 }
 
@@ -65,7 +65,7 @@ export const users: User[] = [
     organization: '学院学生工作',
     managedGroups: [],
     groupIds: [],
-    menuPermissions: ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS'],
+    menuPermissions: ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS'],
   },
   {
     id: 2,
@@ -80,7 +80,7 @@ export const users: User[] = [
     organization: '学院学生工作',
     managedGroups: [],
     groupIds: [],
-    menuPermissions: ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS'],
+    menuPermissions: ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS'],
   },
   studentUser(3, '22374245', '陈铭良', '13725621231', 'MINISTER', '副主席', '副主席'),
   studentUser(4, '23373297', '魏猛宇', '18265615267', 'MINISTER', '宣传一部部长', '部长'),
@@ -181,32 +181,32 @@ export const activities: Activity[] = [
     title: '学院品牌活动专题宣传',
     organization: '本科学生会',
     columnName: '学院重点活动',
-    status: '推进中',
+    status: '已转任务',
     plannedPublishTime: '2026-09-18',
     actualPublishTime: '2026-09-18',
-    ownerName: '陈铭良',
-    summary: '由辅导员确认宣传日历、主席统筹、组长拆解任务，机动组骨干按任务安排推进。',
+    ownerName: '赵金昊',
+    summary: '需求方提交学院重点活动宣传目标和素材，主席部长受理后拆解为各工作组任务。',
   },
   {
     id: 102,
     title: '新生季专题推送',
     organization: '本科学生会',
     columnName: '迎新专题',
-    status: '待发布',
+    status: '待处理',
     plannedPublishTime: '2026-09-23',
-    ownerName: '陈铭良',
-    summary: '主席统一发布计划，组长向机动组骨干分派任务并回收工时。',
+    ownerName: '易智恒',
+    summary: '需求方提出迎新专题宣传需求，等待主席部长受理并形成任务编排。',
   },
   {
     id: 103,
     title: '学院专栏月度归档',
     organization: '本科学生会',
     columnName: '专栏汇编',
-    status: '已归档',
+    status: '已完成',
     plannedPublishTime: '2026-09-10',
     actualPublishTime: '2026-09-10',
-    ownerName: '陈铭良',
-    summary: '组长跟进任务进度并补齐发布链接，辅导员查看完整留痕与工时记录。',
+    ownerName: '赵金昊',
+    summary: '需求已完成任务拆解、执行、发布与归档，需求方可查看完整办理进度。',
   },
 ]
 
@@ -372,8 +372,8 @@ export const calendarEntries: CalendarEntry[] = [
     ownerName: '魏猛宇',
     assigneeName: '董奕豪',
     status: '进行中',
-    publishedBy: '赵金昊',
-    publishedByRole: 'COUNSELOR',
+    publishedBy: '陈铭良',
+    publishedByRole: 'MINISTER',
     updatedBy: '陈铭良',
     updatedAt: '2026-09-17 09:00',
   },
@@ -400,8 +400,8 @@ export const calendarEntries: CalendarEntry[] = [
     ownerName: '魏猛宇',
     assigneeName: '董奕豪',
     status: '待填报工时',
-    publishedBy: '易智恒',
-    publishedByRole: 'COUNSELOR',
+    publishedBy: '魏猛宇',
+    publishedByRole: 'MINISTER',
     updatedBy: '魏猛宇',
     updatedAt: '2026-09-22 09:00',
   },
@@ -479,7 +479,7 @@ export const workHours: WorkHourRecord[] = [
     hours: 2,
     workDate: '2026-09-23',
     reviewStatus: '待审核',
-    reviewComment: '已完成迎新主题海报版式设计，等待登记工时。',
+    reviewComment: '已完成迎新主题海报版式设计，等待登记工作积分。',
   },
   {
     id: 406,
@@ -488,7 +488,7 @@ export const workHours: WorkHourRecord[] = [
     hours: 2,
     workDate: '2026-09-23',
     reviewStatus: '待审核',
-    reviewComment: '已完成新生手册封面尺寸适配，等待登记工时。',
+    reviewComment: '已完成新生手册封面尺寸适配，等待登记工作积分。',
   },
   {
     id: 407,
@@ -514,7 +514,7 @@ export const dashboardMetrics: DashboardMetric[] = [
   { label: '本周活动', value: '3', trend: '围绕 3 个宣传主题持续推进' },
   { label: '进行中任务', value: '4', trend: '以新闻统稿和排版复核为主' },
   { label: '待整理归档', value: '1', trend: '等待补齐任务归档信息' },
-  { label: '待审工时', value: '5', trend: '集中在机动组' },
+  { label: '待审工作积分', value: '5', trend: '集中在机动组' },
 ]
 
 export const taskStatusBoard: ReportItem[] = [
@@ -533,7 +533,7 @@ export const workflowStates: WorkflowState[] = [
   { code: '待分配', desc: '宣传日历创建，等待分派执行人' },
   { code: '进行中', desc: '任务已分配给执行人，正在推进中' },
   { code: '审核修改中', desc: '成果正在部长初审或另一名主席部长复审' },
-  { code: '待填报工时', desc: '任务内容已完成，等待填报工时' },
-  { code: '待整理归档', desc: '工时已填报，等待上传发布链接' },
+  { code: '待填报工时', desc: '任务内容已完成，等待填报工作积分' },
+  { code: '待整理归档', desc: '工作积分已填报，等待上传发布链接' },
   { code: '已完成', desc: '归档整理完成，可供辅导员下载和统计' },
 ]

@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
+import { displayBusinessText } from '@/utils/display'
 import type { UserRole } from '@/types/domain'
 
 const store = useAppStore()
@@ -69,7 +70,7 @@ const roleMenuRows = computed(() =>
             >
               <td>0{{ index + 1 }}</td>
               <td><StatusChip :label="state.code" /></td>
-              <td>{{ state.desc }}</td>
+              <td>{{ displayBusinessText(state.desc) }}</td>
               <td><span class="text-sm text-emerald-600 dark:text-emerald-300">已启用</span></td>
             </tr>
           </tbody>
@@ -89,7 +90,7 @@ const roleMenuRows = computed(() =>
             <span class="text-xs text-emerald-600 dark:text-emerald-300">已启用</span>
           </div>
           <p class="app-text-muted mt-2 text-xs leading-5">
-            {{ state.desc }}
+            {{ displayBusinessText(state.desc) }}
           </p>
         </li>
       </ol>
@@ -101,7 +102,7 @@ const roleMenuRows = computed(() =>
           角色可见菜单
         </h2>
         <p class="app-text-muted mt-0.5 text-xs">
-          展示各角色当前可以进入的菜单页面，具体权限在“组织权限”中统一维护。
+          展示各角色当前可以进入的菜单页面，具体权限在“组织成员”中统一维护。
         </p>
       </header>
 
