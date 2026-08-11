@@ -29,21 +29,17 @@ const form = reactive({
 })
 
 const isMinister = computed(() => store.currentUser?.role === 'MINISTER')
-const draftTasks = computed(() => store.visibleTaskItems.filter((task) => task.publicationStatus === '草稿'))
 const acceptedActivities = computed(() => store.visibleActivities.filter((activity) =>
   ['已受理', '已转任务', '推进中'].includes(activity.status),
 ))
 const isMultiGroupDraft = computed(() => selectedGroupNames.value.length > 1)
 const canAssignParticipants = computed(() => isMinister.value && store.roleCapabilities.canAssignMember && !isMultiGroupDraft.value)
 const actionLabel = computed(() => isMultiGroupDraft.value
-  ? `拆分保存 ${selectedGroupNames.value.length} 个草稿`
-  : '保存任务草稿')
-const executionHint = computed(() => {
-  if (isMultiGroupDraft.value) {
-    return '系统会按工作组拆成独立草稿，保存后再分别安排参与人和分工。'
-  }
-  return '草稿可先保存；发布到宣传日历前必须指定工作组、参与人和一名主要负责人。'
-})
+  ? `下发 ${selectedGroupNames.value.length} 个任务`
+  : '下发任务')
+const executionHint = computed(() => isMultiGroupDraft.value
+  ? '系统会按工作组拆成独立任务，下发后可在任务中心分别安排参与人和分工。'
+  : '下发后任务将进入宣传日历和任务中心；未下发内容仍保留在宣传需求中。')
 const participantIds = computed(() => new Set(participants.value.map((item) => item.userId)))
 const primaryParticipant = computed(() => participants.value.find((item) => item.isPrimary) ?? null)
 const availableGroups = computed(() => store.workGroups.filter((group) =>
@@ -137,34 +133,6 @@ function resetForm() {
   completedMessage.value = ''
 }
 
-function draftReady(task: Task) {
-  const taskParticipants = store.taskParticipants(task)
-  return Boolean(
-    task.groupName &&
-    taskParticipants.length &&
-    taskParticipants.filter((item) => item.isPrimary).length === 1 &&
-    taskParticipants.every((item) => item.division.trim()),
-  )
-}
-
-async function publishExistingDraft(task: Task) {
-  submitError.value = ''
-  completedMessage.value = ''
-  if (!draftReady(task)) {
-    submitError.value = '请先在任务中心补齐工作组、参与人和主要负责人。'
-    return
-  }
-  submitting.value = true
-  try {
-    await store.publishDraft(task.id)
-    completedMessage.value = `任务“${task.taskName}”已正式发布并同步宣传日历。`
-  } catch (error) {
-    submitError.value = error instanceof Error ? error.message : '发布失败，请稍后重试。'
-  } finally {
-    submitting.value = false
-  }
-}
-
 async function submitForm() {
   submitError.value = ''
   completedMessage.value = ''
@@ -193,21 +161,20 @@ async function submitForm() {
       priority: form.priority,
       performanceWeight: form.performanceWeight,
       needWorkHour: form.needWorkHour,
-      publicationStatus: '草稿',
       participants: participants.value.map((item) => ({ ...item, division: item.division.trim() })),
     } as const
-    if (isMultiGroupDraft.value) {
-      await store.createDraftBatch({ ...draftInput, groupName: '', participants: [] }, selectedGroupNames.value)
-    } else {
-      await store.createDraft(draftInput)
+    const drafts = isMultiGroupDraft.value
+      ? await store.createDraftBatch({ ...draftInput, groupName: '', participants: [] }, selectedGroupNames.value)
+      : [await store.createDraft(draftInput)]
+    for (const draft of drafts) {
+      await store.publishDraft(draft.id)
     }
-    const createdCount = Math.max(selectedGroupNames.value.length, 1)
     resetForm()
-    completedMessage.value = createdCount > 1
-      ? `任务“${taskName}”已按 ${createdCount} 个工作组拆分为独立草稿，请在任务中心分别安排人员。`
-      : `任务“${taskName}”已保存为草稿；执行安排完整后，可在本页直接发布到宣传日历。`
+    completedMessage.value = drafts.length > 1
+      ? `任务“${taskName}”已按 ${drafts.length} 个工作组拆分下发，并同步宣传日历。`
+      : `任务“${taskName}”已下发，并同步宣传日历。`
   } catch (error) {
-    submitError.value = error instanceof Error ? error.message : '保存失败，请稍后重试。'
+    submitError.value = error instanceof Error ? error.message : '任务下发失败，请检查当前需求的下发结果。'
   } finally {
     submitting.value = false
   }
@@ -227,7 +194,7 @@ if (store.currentUser?.name) {
       class="app-panel rounded-xl px-5 py-14 text-center"
     >
       <h2 class="text-base font-semibold text-[color:var(--text-primary)]">
-        任务编排由主席或部长负责
+        任务下发由主席或部长负责
       </h2>
       <p class="app-text-muted mt-2 text-sm">
         需求方请在“宣传需求”提交和查看需求；任务中心对辅导员保持只读。
@@ -245,79 +212,6 @@ if (store.currentUser?.name) {
       </p>
     </div>
 
-    <section
-      v-if="isMinister"
-      class="app-panel overflow-hidden rounded-xl"
-    >
-      <div class="flex flex-col items-start justify-between gap-3 border-b border-[color:var(--border-soft)] p-4 sm:flex-row sm:p-5">
-        <div>
-          <h2 class="text-sm font-semibold">
-            待完善与发布的草稿
-          </h2>
-          <p class="app-text-muted mt-1 text-xs">
-            主席或部长补齐每个工作组的参与人和分工后，可直接发布；每条草稿独立进入宣传日历和进度流程。
-          </p>
-        </div>
-        <span class="app-tag inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium">
-          <CalendarCheck2 class="h-4 w-4" />{{ draftTasks.length }} 条草稿
-        </span>
-      </div>
-      <div
-        v-if="draftTasks.length"
-        class="grid gap-3 p-3 sm:p-4 lg:grid-cols-2"
-      >
-        <article
-          v-for="task in draftTasks"
-          :key="task.id"
-          class="rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-4"
-        >
-          <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0">
-              <h3 class="truncate text-sm font-semibold">
-                {{ task.taskName }}
-              </h3>
-              <p class="app-text-muted mt-1 text-xs">
-                {{ task.groupName || '待分配工作组' }} · 截止 {{ task.deadline }}
-              </p>
-            </div>
-            <span class="app-tag shrink-0 rounded px-2 py-1 text-xs">{{ draftReady(task) ? '待确认' : '待完善' }}</span>
-          </div>
-          <p class="app-text-muted mt-3 line-clamp-2 text-xs">
-            {{ task.description }}
-          </p>
-          <div class="mt-4 flex flex-col gap-2 sm:flex-row">
-            <RouterLink
-              :to="{ path: '/tasks', query: { task: String(task.id) } }"
-              class="btn-secondary inline-flex h-9 flex-1 items-center justify-center rounded-md px-3 text-sm"
-            >
-              查看与完善
-            </RouterLink>
-            <button
-              type="button"
-              class="btn-primary h-9 flex-1 rounded-md px-3 text-sm"
-              :disabled="submitting || !draftReady(task)"
-              @click="publishExistingDraft(task)"
-            >
-              {{ submitting ? '发布中…' : '发布到宣传日历' }}
-            </button>
-          </div>
-        </article>
-      </div>
-      <p
-        v-else
-        class="app-text-muted px-4 py-12 text-center text-sm"
-      >
-        暂无待发布草稿。
-      </p>
-      <p
-        v-if="submitError"
-        class="mx-4 mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-200"
-        role="alert"
-      >
-        {{ submitError }}
-      </p>
-    </section>
-
     <form
       v-if="isMinister"
       class="app-panel overflow-hidden rounded-xl"
@@ -334,7 +228,7 @@ if (store.currentUser?.name) {
             </p>
           </div>
           <span class="app-tag inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium">
-            <CalendarCheck2 class="h-4 w-4" />编排草稿
+            <CalendarCheck2 class="h-4 w-4" />任务下发
           </span>
         </div>
         <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -562,7 +456,7 @@ if (store.currentUser?.name) {
           v-else-if="isMultiGroupDraft"
           class="app-text-muted mt-4 rounded-lg bg-[color:var(--surface-secondary)] px-3 py-2.5 text-xs"
         >
-          多工作组草稿会拆成 {{ selectedGroupNames.length }} 条独立子任务。请保存后前往任务中心，按工作组分别指定参与人、主要负责人和具体分工。
+          多工作组内容会拆成 {{ selectedGroupNames.length }} 条独立任务，下发后请前往任务中心，按工作组分别指定参与人、主要负责人和具体分工。
         </p>
       </section>
 
@@ -595,7 +489,7 @@ if (store.currentUser?.name) {
             :disabled="submitting || !canSubmit"
           >
             <Save class="h-4 w-4" />
-            {{ submitting ? '处理中…' : actionLabel }}
+            {{ submitting ? '下发中…' : actionLabel }}
           </button>
         </div>
       </div>

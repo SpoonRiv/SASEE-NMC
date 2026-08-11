@@ -46,10 +46,10 @@ export function getDefaultMenuPermissions(role: User['role']): MenuPermissionCod
     case 'COUNSELOR':
       return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS']
     case 'MINISTER':
-      return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS']
+      return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS']
     case 'LEADER':
     case 'CORE_MEMBER':
-      return ['ORGANIZATION', 'CALENDAR', 'TASKS', 'WORKHOURS']
+      return ['ORGANIZATION', 'CALENDAR', 'TASKS', 'WORKHOURS', 'SETTINGS']
     default:
       return ['CALENDAR', 'TASKS']
   }
@@ -100,11 +100,9 @@ export function normalizeTask(task: Task): Task {
     ...task,
     description: task.description ?? '',
     status,
-    publicationStatus: task.publicationStatus ?? '已发布',
     participants: task.participants ?? [],
     reviewStage: task.reviewStage ?? '待提交',
     performanceWeight: task.performanceWeight ?? 1,
-    createdByName: task.createdByName ?? task.reviewerName,
     updatedAt: task.updatedAt ?? '',
   }
 }
@@ -113,6 +111,7 @@ export function normalizeUser(user: User): User {
   const requiredPermissions: MenuPermissionCode[] = [
     'ORGANIZATION',
     'CALENDAR',
+    'SETTINGS',
     ...(user.role === 'MINISTER' ? ['PUBLISH_TASK' as const] : []),
     ...(user.role === 'LEADER' ? ['WORKHOURS' as const] : []),
   ]

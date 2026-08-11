@@ -1,17 +1,10 @@
 <script setup lang="ts">
-import { computed, markRaw, ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
   Check,
-  CircleCheckBig,
-  CirclePlay,
-  Clock3,
-  FileSearch,
-  FolderArchive,
   Pencil,
   RotateCcw,
   Search,
-  UserRoundPlus,
-  Workflow,
   X,
 } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -32,83 +25,9 @@ const editError = ref('')
 const canManageCalendar = computed(() => store.currentUser?.role === 'MINISTER')
 
 type CalendarBoardRow = CalendarEntry & {
-  actualPublishDate: string
   currentStatus: TaskStatus
   maintenanceDate: string
 }
-
-const workflowVisuals = {
-  待分配: {
-    icon: markRaw(UserRoundPlus),
-    panelClass: 'border-slate-200 bg-slate-50/80 dark:border-slate-700/70 dark:bg-slate-900/40',
-    iconClass: 'bg-slate-100 text-slate-700 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700',
-    stepClass: 'text-slate-600 dark:text-slate-300',
-    connectorClass: 'bg-slate-300 dark:bg-slate-700',
-  },
-  进行中: {
-    icon: markRaw(CirclePlay),
-    panelClass: 'border-sky-200 bg-sky-50/80 dark:border-sky-900/70 dark:bg-sky-950/35',
-    iconClass: 'bg-sky-100 text-sky-700 ring-sky-200 dark:bg-sky-950 dark:text-sky-200 dark:ring-sky-900',
-    stepClass: 'text-sky-700 dark:text-sky-200',
-    connectorClass: 'bg-sky-300 dark:bg-sky-800',
-  },
-  审核修改中: {
-    icon: markRaw(FileSearch),
-    panelClass: 'border-amber-200 bg-amber-50/80 dark:border-amber-900/70 dark:bg-amber-950/35',
-    iconClass: 'bg-amber-100 text-amber-700 ring-amber-200 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900',
-    stepClass: 'text-amber-700 dark:text-amber-200',
-    connectorClass: 'bg-amber-300 dark:bg-amber-800',
-  },
-  待填报工时: {
-    icon: markRaw(Clock3),
-    panelClass: 'border-violet-200 bg-violet-50/80 dark:border-violet-900/70 dark:bg-violet-950/35',
-    iconClass: 'bg-violet-100 text-violet-700 ring-violet-200 dark:bg-violet-950 dark:text-violet-200 dark:ring-violet-900',
-    stepClass: 'text-violet-700 dark:text-violet-200',
-    connectorClass: 'bg-violet-300 dark:bg-violet-800',
-  },
-  待整理归档: {
-    icon: markRaw(FolderArchive),
-    panelClass: 'border-cyan-200 bg-cyan-50/80 dark:border-cyan-900/70 dark:bg-cyan-950/35',
-    iconClass: 'bg-cyan-100 text-cyan-700 ring-cyan-200 dark:bg-cyan-950 dark:text-cyan-200 dark:ring-cyan-900',
-    stepClass: 'text-cyan-700 dark:text-cyan-200',
-    connectorClass: 'bg-cyan-300 dark:bg-cyan-800',
-  },
-  已完成: {
-    icon: markRaw(CircleCheckBig),
-    panelClass: 'border-emerald-200 bg-emerald-50/80 dark:border-emerald-900/70 dark:bg-emerald-950/35',
-    iconClass: 'bg-emerald-100 text-emerald-700 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-200 dark:ring-emerald-900',
-    stepClass: 'text-emerald-700 dark:text-emerald-200',
-    connectorClass: 'bg-emerald-300 dark:bg-emerald-800',
-  },
-} as const
-
-const workflowOrder: TaskStatus[] = [
-  '待分配',
-  '进行中',
-  '审核修改中',
-  '待填报工时',
-  '待整理归档',
-  '已完成',
-]
-const workflowFallbackDescriptions: Record<TaskStatus, string> = {
-  待分配: '任务已创建，等待分配工作组和执行人',
-  进行中: '任务已分配，参与人正在推进',
-  审核修改中: '成果正在两级审核，或已退回等待参与人提交新版本',
-  待填报工时: '任务执行已完成，等待所有参与人补齐并通过工作积分审核',
-  待整理归档: '任务执行已完成且所需工作积分均已通过，等待主席或部长归档',
-  已完成: '已填写正式发布链接并完成归档',
-}
-
-const workflowNodes = computed(() => workflowOrder.map((code, index) => {
-  const state = store.workflowStates.find((item) => item.code === code)
-  return {
-    code,
-    label: displayBusinessText(code),
-    description: displayBusinessText(state?.desc ?? workflowFallbackDescriptions[code]),
-    step: index + 1,
-    visual: workflowVisuals[code],
-  }
-}))
 
 function dateOnly(value?: string) {
   return value?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
@@ -121,13 +40,9 @@ function toBoardRow(entry: CalendarEntry): CalendarBoardRow {
     return !taskActivity || taskActivity.title === entry.activityTitle
   })
   const currentStatus = task?.status ?? entry.status
-  const activity = (task && store.activities.find((item) => item.id === task.activityId))
-    ?? store.activities.find((item) => item.title === entry.activityTitle)
 
   return {
     ...entry,
-    // 实际发布日期只在本行任务完成后读取；同一需求的其他子任务不会提前显示。
-    actualPublishDate: currentStatus === '已完成' ? dateOnly(activity?.actualPublishTime) : '',
     currentStatus,
     maintenanceDate: dateOnly(entry.updatedAt),
   }
@@ -178,7 +93,7 @@ function cancelEdit() {
 
 async function savePublishDate(entryId: number) {
   if (!publishDateDraft.value) {
-    editError.value = '请选择预计发布日期。'
+    editError.value = '请选择发布日期。'
     return
   }
   saving.value = true
@@ -269,7 +184,7 @@ async function savePublishDate(entryId: number) {
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <p class="app-text-soft text-xs">
-                预计发布 {{ row.publishDate }}
+                {{ row.currentStatus === '已完成' ? '实际发布' : '预计发布' }} {{ row.publishDate }}
               </p>
               <h2 class="mt-1 truncate text-sm font-semibold text-[color:var(--text-primary)]">
                 {{ row.taskName }}
@@ -279,14 +194,6 @@ async function savePublishDate(entryId: number) {
           </div>
 
           <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[color:var(--border-soft)] pt-3 text-xs">
-            <div>
-              <dt class="app-text-soft">
-                实际发布日期
-              </dt>
-              <dd class="mt-0.5 min-h-4 text-[color:var(--text-primary)]">
-                {{ row.actualPublishDate }}
-              </dd>
-            </div>
             <div>
               <dt class="app-text-soft">
                 主责中心
@@ -348,8 +255,8 @@ async function savePublishDate(entryId: number) {
               v-else
               type="button"
               class="btn-secondary ml-auto flex h-9 w-9 items-center justify-center rounded-md"
-              aria-label="编辑预计发布日期"
-              title="编辑预计发布日期"
+              :aria-label="row.currentStatus === '已完成' ? '编辑实际发布日期' : '编辑预计发布日期'"
+              :title="row.currentStatus === '已完成' ? '编辑实际发布日期' : '编辑预计发布日期'"
               @click="startEdit(row)"
             >
               <Pencil class="h-3.5 w-3.5" />
@@ -366,10 +273,7 @@ async function savePublishDate(entryId: number) {
           <thead>
             <tr>
               <th class="w-[148px]">
-                预计发布日期
-              </th>
-              <th class="w-[132px]">
-                实际发布日期
+                发布日期
               </th>
               <th class="w-[132px]">
                 主责中心
@@ -399,11 +303,9 @@ async function savePublishDate(entryId: number) {
                   class="app-input h-8 w-[132px] px-2 text-xs"
                 >
                 <template v-else>
-                  {{ row.publishDate }}
+                  <span class="block">{{ row.publishDate }}</span>
+                  <span class="app-text-soft mt-0.5 block text-[11px]">{{ row.currentStatus === '已完成' ? '实际日期' : '预计日期' }}</span>
                 </template>
-              </td>
-              <td class="whitespace-nowrap">
-                {{ row.actualPublishDate }}
               </td>
               <td>新闻媒体中心</td>
               <td class="font-medium text-[color:var(--text-primary)]">
@@ -441,8 +343,8 @@ async function savePublishDate(entryId: number) {
                       v-else
                       type="button"
                       class="btn-secondary flex h-8 w-8 items-center justify-center rounded-md"
-                      aria-label="编辑预计发布日期"
-                      title="编辑预计发布日期"
+                      :aria-label="row.currentStatus === '已完成' ? '编辑实际发布日期' : '编辑预计发布日期'"
+                      :title="row.currentStatus === '已完成' ? '编辑实际发布日期' : '编辑预计发布日期'"
                       @click="startEdit(row)"
                     >
                       <Pencil class="h-3.5 w-3.5" />
@@ -481,91 +383,6 @@ async function savePublishDate(entryId: number) {
       >
         {{ editError }}
       </p>
-    </section>
-
-    <section
-      class="app-panel overflow-hidden rounded-xl"
-      aria-labelledby="calendar-workflow-title"
-    >
-      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-[color:var(--border-soft)] px-4 py-4 sm:px-5">
-        <div class="flex min-w-0 items-start gap-3">
-          <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[color:var(--accent-soft)] text-[color:var(--accent)]">
-            <Workflow
-              class="h-5 w-5"
-              aria-hidden="true"
-            />
-          </span>
-          <div class="min-w-0">
-            <h2
-              id="calendar-workflow-title"
-              class="text-sm font-semibold text-[color:var(--text-primary)]"
-            >
-              宣传工作流程
-            </h2>
-            <p class="app-text-muted mt-1 text-xs">
-              当前阶段依次经过以下节点，所有成员均可查看并熟悉完整办理规则。
-            </p>
-          </div>
-        </div>
-        <span class="app-tag rounded-md px-2.5 py-1.5 text-xs">共 {{ workflowNodes.length }} 个节点</span>
-      </header>
-
-      <div class="p-3 sm:p-4">
-        <ol
-          class="grid gap-3 md:grid-cols-2 xl:grid-cols-6"
-          aria-label="宣传任务阶段顺序"
-        >
-          <li
-            v-for="(node, index) in workflowNodes"
-            :key="node.code"
-            class="relative min-w-0"
-          >
-            <span
-              v-if="index < workflowNodes.length - 1"
-              class="absolute top-6 -right-3 hidden h-0.5 w-3 xl:block"
-              :class="node.visual.connectorClass"
-              aria-hidden="true"
-            />
-            <article
-              class="h-full rounded-xl border p-3.5"
-              :class="node.visual.panelClass"
-            >
-              <div class="flex items-center justify-between gap-3">
-                <span
-                  class="flex size-9 shrink-0 items-center justify-center rounded-lg ring-1"
-                  :class="node.visual.iconClass"
-                >
-                  <component
-                    :is="node.visual.icon"
-                    class="h-4 w-4"
-                    aria-hidden="true"
-                  />
-                </span>
-                <span
-                  class="text-[11px] font-medium"
-                  :class="node.visual.stepClass"
-                >
-                  第 {{ node.step }} 步
-                </span>
-              </div>
-              <h3 class="mt-3 text-sm font-semibold text-[color:var(--text-primary)]">
-                {{ node.label }}
-              </h3>
-              <p class="app-text-muted mt-1.5 text-xs leading-5">
-                {{ node.description }}
-              </p>
-            </article>
-          </li>
-        </ol>
-
-        <p class="app-text-muted mt-3 flex items-start gap-2 rounded-lg bg-[color:var(--surface-secondary)] px-3 py-2.5 text-xs leading-5">
-          <RotateCcw
-            class="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300"
-            aria-hidden="true"
-          />
-          审核未通过时会退回修改；重新提交后再次进入审核，通过后继续完成工作积分填报与归档。
-        </p>
-      </div>
     </section>
   </div>
 </template>

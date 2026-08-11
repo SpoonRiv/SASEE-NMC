@@ -3,9 +3,8 @@ import { computed, nextTick, reactive, ref } from 'vue'
 import { Clock3, Download, RotateCcw, Search, X } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
-import { exportLeaderWorkPointsApi } from '@/services/api'
 import { useAppStore } from '@/stores/app'
-import { downloadBlob, downloadCsv, excelText, localDateKey } from '@/utils/csv'
+import { downloadXlsx, excelText, localDateKey } from '@/utils/csv'
 import { displayBusinessText } from '@/utils/display'
 import type { User, WorkHourRecord, WorkHourStatus } from '@/types/domain'
 
@@ -159,20 +158,21 @@ const leaderExportRecords = computed(() => {
   return store.workHourItems.filter((record) => {
     const isCurrentMember = record.userId ? memberIds.has(record.userId) : memberNames.has(record.userName)
     const task = store.taskItems.find((item) => item.id === record.taskId)
-    return isCurrentMember && Boolean(task && managedGroupNames.has(task.groupName))
+    const matchesDate = (!startDate.value || record.workDate >= startDate.value) &&
+      (!endDate.value || record.workDate <= endDate.value)
+    return isCurrentMember && matchesDate && Boolean(task && managedGroupNames.has(task.groupName))
   })
 })
 const exportRecords = computed(() => isLeaderExport.value ? leaderExportRecords.value : filteredRecords.value)
-const canExport = computed(() => isLeaderExport.value
+const canExport = computed(() => !dateRangeError.value && (isLeaderExport.value
   ? leaderManagedGroups.value.length > 0
-  : !dateRangeError.value && filteredRecords.value.length > 0)
+  : filteredRecords.value.length > 0))
 
 const pendingHourTasks = computed(() => {
   const user = store.currentUser
   if (!user) return []
   return store.visibleTaskItems.filter((task) =>
     task.needWorkHour &&
-    task.publicationStatus !== '草稿' &&
     task.status === '待填报工时' &&
     store.taskParticipants(task).some((participant) => participant.userId === user.id),
   )
@@ -214,7 +214,7 @@ const dataScopeLabel = computed(() => {
     default: return '当前权限范围'
   }
 })
-const exportButtonText = computed(() => isLeaderExport.value ? '导出当前成员工作积分' : '导出 CSV')
+const exportButtonText = computed(() => isLeaderExport.value ? '导出当前成员工作积分' : '导出 Excel')
 const exportButtonTitle = computed(() => {
   if (isLeaderExport.value) {
     return leaderManagedGroups.value.length
@@ -343,66 +343,17 @@ function roundedHours(value: number) {
   return Number(value.toFixed(2))
 }
 
-function exportLocalLeaderWorkPointsCsv() {
-  const rows: Array<Array<string | number | boolean>> = [
-    ['工作组', '志愿者编号', '姓名', '学号/工号', '组织', '岗位', '累计填报工作积分', '累计有效工作积分', '待审核工作积分', '已驳回工作积分', '记录数', '参与任务数'],
-  ]
-
-  leaderManagedGroups.value.forEach((group) => {
-    const groupMembers = leaderCurrentMembers.value
-      .filter((user) => user.groupIds.includes(group.id))
-      .sort((left, right) =>
-        left.studentNo.localeCompare(right.studentNo, 'zh-CN') || left.id - right.id,
-      )
-    const groupTaskIds = new Set(
-      store.taskItems.filter((task) => task.groupName === group.name).map((task) => task.id),
-    )
-
-    groupMembers.forEach((user) => {
-      const memberRecords = store.workHourItems.filter((record) =>
-        groupTaskIds.has(record.taskId) &&
-        (record.userId ? record.userId === user.id : record.userName === user.name),
-      )
-      const submittedPoints = memberRecords.reduce((total, record) => total + record.hours, 0)
-      const effectivePoints = memberRecords
-        .filter((record) => record.reviewStatus === '已通过')
-        .reduce((total, record) => total + (record.creditedHours ?? record.hours), 0)
-      const pendingPoints = memberRecords
-        .filter((record) => record.reviewStatus === '待审核')
-        .reduce((total, record) => total + record.hours, 0)
-      const rejectedPoints = memberRecords
-        .filter((record) => record.reviewStatus === '已驳回')
-        .reduce((total, record) => total + record.hours, 0)
-
-      rows.push([
-        group.name,
-        excelText(user.volunteerNo),
-        user.name,
-        excelText(user.studentNo),
-        user.organization,
-        user.postName,
-        roundedHours(submittedPoints),
-        roundedHours(effectivePoints),
-        roundedHours(pendingPoints),
-        roundedHours(rejectedPoints),
-        memberRecords.length,
-        new Set(memberRecords.map((record) => record.taskId)).size,
-      ])
-    })
-  })
-
-  downloadCsv('SASEE-NMC_工作积分.csv', rows)
-}
-
-function exportLocalWorkPointsCsv() {
-  if (!canExport.value || isLeaderExport.value) return
+async function exportWorkPointsXlsx() {
+  if (!canExport.value || exportBusy.value) return
+  exportBusy.value = true
+  errorMessage.value = ''
   const actualRange = actualRecordDateRange.value
-  const filterStart = isLeaderExport.value ? '不限' : startDate.value || '不限'
-  const filterEnd = isLeaderExport.value ? '不限' : endDate.value || '不限'
+  const filterStart = startDate.value || '不限'
+  const filterEnd = endDate.value || '不限'
   const keywordFilter = isLeaderExport.value ? '不适用（导出全部当前成员）' : keyword.value.trim() || '无'
   const reviewStatusFilter = isLeaderExport.value ? '全部审核状态' : statusFilter.value || '全部审核状态'
-  const rows: Array<Array<string | number | boolean>> = [
-    ['SASEE-NMC 工作积分汇总与明细'],
+  const informationRows = [
+    ['SASEE-NMC 工作积分导出'],
     ['导出时间', new Date().toLocaleString('zh-CN')],
     ['数据范围', dataScopeLabel.value],
     ...(isLeaderExport.value ? [
@@ -411,12 +362,13 @@ function exportLocalWorkPointsCsv() {
     ] : []),
     ['筛选开始日期', filterStart],
     ['筛选结束日期', filterEnd],
-    ['实际首条日期', actualRange.start],
-    ['实际末条日期', actualRange.end],
+    ['实际首条日期', actualRange.start || '无'],
+    ['实际末条日期', actualRange.end || '无'],
     ['关键词筛选', keywordFilter],
     ['审核状态筛选', reviewStatusFilter],
     ['导出记录数', exportRecords.value.length],
-    [],
+  ]
+  const summaryRows = [
     ['志愿者编号', '姓名', '学号/工号', '所属组织', '岗位', '当前所属工作组', '筛选开始日期', '筛选结束日期', '累计填报工作积分', '累计有效工作积分', '待审核工作积分', '已驳回工作积分', '本人填报记录数', '参与任务数'],
     ...workPointSummaries.value.map((summary) => [
       excelText(summary.volunteerNo),
@@ -434,7 +386,8 @@ function exportLocalWorkPointsCsv() {
       summary.recordCount,
       summary.taskIds.size,
     ]),
-    [],
+  ]
+  const detailRows = [
     ['工作积分记录编号', '志愿者编号', '姓名', '学号/工号', '筛选开始日期', '筛选结束日期', '积分日期', '任务名称', '工作组', '本次填报工作积分', '本次有效工作积分', '代改人', '代改人志愿者编号', '代改人学号/工号', '代改人所属组织', '代改人岗位', '代改人有效工作积分', '紧急代改原因', '审核状态', '工作说明', '审核意见'],
     ...exportRecords.value.map((record) => {
       const owner = ownerIdentity(record)
@@ -466,36 +419,17 @@ function exportLocalWorkPointsCsv() {
     }),
   ]
   const fileScope = isLeaderExport.value
-    ? `${leaderManagedGroups.value.map((group) => group.name).join('_')}_当前成员`
+    ? `${leaderManagedGroups.value.map((group) => group.name).join('_')}_当前成员_${filterStart}_${filterEnd}`
     : `${filterStart}_${filterEnd}`
-  downloadCsv(`SASEE-NMC_工作积分_${fileScope}.csv`, rows)
-}
-
-async function exportWorkPointsCsv() {
-  if (!canExport.value || exportBusy.value) return
-  const user = store.currentUser
-  if (isLeaderExport.value && !store.usingRemote) {
-    exportLocalLeaderWorkPointsCsv()
-    feedback.value = '已导出当前成员工作积分（离线演示数据）。'
-    return
-  }
-  if (!isLeaderExport.value || !user) {
-    exportLocalWorkPointsCsv()
-    feedback.value = '工作积分 CSV 已导出。'
-    return
-  }
-
-  exportBusy.value = true
-  errorMessage.value = ''
   try {
-    const result = await exportLeaderWorkPointsApi(user.id)
-    const fallbackFilename = `SASEE-NMC_${leaderManagedGroups.value.map((group) => group.name).join('_')}_当前成员工作积分_${localDateKey()}.csv`
-    downloadBlob(result.filename || fallbackFilename, result.blob)
-    feedback.value = '已导出负责组的当前成员工作积分。'
-  } catch (error) {
-    errorMessage.value = error instanceof Error
-      ? displayBusinessText(error.message)
-      : '当前成员工作积分导出失败，请稍后重试。'
+    await downloadXlsx(`SASEE-NMC_工作积分_${fileScope}.xlsx`, [
+      { name: '导出信息', rows: informationRows },
+      { name: '成员汇总', rows: summaryRows },
+      { name: '积分明细', rows: detailRows },
+    ])
+    feedback.value = '工作积分 Excel 已导出。'
+  } catch {
+    errorMessage.value = '工作积分 Excel 导出失败，请稍后重试。'
   } finally {
     exportBusy.value = false
   }
@@ -670,6 +604,55 @@ async function submitHours(taskId: number) {
     </p>
 
     <section class="app-panel overflow-hidden">
+      <header class="border-b border-[color:var(--border-soft)] px-4 py-3">
+        <h2 class="text-sm font-semibold">
+          积分绩效
+        </h2>
+      </header>
+      <div
+        v-if="store.performanceItems.length"
+        class="hidden overflow-x-auto md:block"
+      >
+        <table class="app-table min-w-[620px] text-sm">
+          <thead><tr><th>成员</th><th>有效工作积分</th><th>加权绩效</th><th>参与任务</th></tr></thead>
+          <tbody>
+            <tr
+              v-for="item in store.performanceItems"
+              :key="item.userId ?? item.userName"
+            >
+              <td class="font-medium">
+                {{ item.userName }}
+              </td><td>{{ item.effectiveHours.toFixed(1) }} 积分</td><td>{{ item.weightedPerformance.toFixed(1) }}</td><td>{{ item.taskCount ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div
+        v-if="store.performanceItems.length"
+        class="grid gap-2 p-3 md:hidden"
+      >
+        <article
+          v-for="item in store.performanceItems"
+          :key="item.userId ?? item.userName"
+          class="rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-3"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <strong class="text-sm">{{ item.userName }}</strong><span class="app-tag rounded px-2 py-1 text-xs">绩效 {{ item.weightedPerformance.toFixed(1) }}</span>
+          </div>
+          <p class="app-text-muted mt-1 text-xs">
+            有效 {{ item.effectiveHours.toFixed(1) }} 积分 · {{ item.taskCount ?? 0 }} 个任务
+          </p>
+        </article>
+      </div>
+      <p
+        v-if="!store.performanceItems.length"
+        class="px-4 py-10 text-center text-sm text-[color:var(--text-secondary)]"
+      >
+        暂无积分绩效数据。
+      </p>
+    </section>
+
+    <section class="app-panel overflow-hidden">
       <div class="border-b border-[color:var(--border-soft)]">
         <div class="grid gap-2 p-3 md:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_150px_158px_158px_auto]">
           <label class="relative min-w-0"><span class="sr-only">搜索工作积分记录</span><Search class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" /><input
@@ -738,7 +721,7 @@ async function submitHours(taskId: number) {
             class="btn-primary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
             :disabled="!canExport || exportBusy"
             :title="exportButtonTitle"
-            @click="exportWorkPointsCsv"
+            @click="exportWorkPointsXlsx"
           >
             <Download class="h-4 w-4" />{{ exportBusy ? '导出中…' : exportButtonText }}
           </button>

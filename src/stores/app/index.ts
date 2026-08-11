@@ -54,7 +54,6 @@ import type {
   PerformanceItem,
   PersonnelImportResult,
   PublishTaskInput,
-  PublishTaskResult,
   ResultDecision,
   RoleMatrixRow,
   RolePermission,
@@ -78,7 +77,7 @@ export const useAppStore = defineStore('app', () => {
   const usersRef = ref<User[]>(users.map(normalizeUser))
   const activitiesRef = ref([...activities])
   const calendarEntriesRef = ref<CalendarEntry[]>([...calendarEntries])
-  const taskItems = ref([...tasks])
+  const taskItems = ref(tasks.map(normalizeTask))
   const workHourItems = ref([...workHours])
   const submissionsRef = ref<Submission[]>([])
   const notificationsRef = ref<Notification[]>([])
@@ -96,15 +95,15 @@ export const useAppStore = defineStore('app', () => {
   const organizationSummaries = ref<OrganizationSummary[]>([
     {
       name: '本科学生会',
-      description: '当前录入 40 名本科学生会成员，包含副主席、部长、负责人、副部长和成员，分属 6 个工作组。',
+      description: '当前录入 40 名本科学生会成员，统一按主席部长、组长和骨干三类身份管理，分属 6 个工作组。',
       departments: ['副主席', '宣传一部', '宣传二部'],
     },
   ])
   const roleMatrix = ref<RoleMatrixRow[]>([
     { role: '辅导员', post: '学院老师', scope: '全部组织、全部任务、全部工作积分', actions: '宣传需求提交、组织配置、权限分发、只读监管与工作积分审核' },
-    { role: '主席部长', post: '副主席、部长、负责人', scope: '本组织任务与人员，不参加工作组', actions: '需求受理、任务编排与发布、进度管理、工作积分审核' },
-    { role: '副部长', post: '各工作组副部长', scope: '负责的工作组和本人负责任务', actions: '成员分配、任务推进、进度跟进' },
-    { role: '成员', post: '宣传一部、宣传二部成员', scope: '本人参加工作组及参与任务', actions: '执行任务、更新进度、填写工作积分' },
+    { role: '主席部长', post: '副主席、部长、负责人', scope: '本组织任务与人员，不参加工作组', actions: '需求受理、任务下发、进度管理、工作积分审核' },
+    { role: '组长', post: '各工作组组长', scope: '负责的工作组和本人负责任务', actions: '骨干分配、任务推进、进度跟进' },
+    { role: '骨干', post: '宣传一部、宣传二部骨干', scope: '本人参加工作组及参与任务', actions: '执行任务、更新进度、填写工作积分' },
   ])
 
   const currentUser = computed(() => usersRef.value.find((item) => item.id === currentUserId.value) ?? null)
@@ -195,8 +194,7 @@ export const useAppStore = defineStore('app', () => {
       )
     }
     return taskItems.value.filter(
-      (task) => task.publicationStatus !== '草稿' &&
-        (isTaskParticipant(task, user) || task.reviewerName === user.name),
+      (task) => isTaskParticipant(task, user) || task.reviewerName === user.name,
     )
   })
 
@@ -315,13 +313,6 @@ export const useAppStore = defineStore('app', () => {
     const assignmentIncomplete = !task.groupName || !participants.length ||
       participants.filter((participant) => participant.isPrimary).length !== 1
 
-    if (task.publicationStatus === '草稿') {
-      if (user.role === 'MINISTER') {
-        return isTaskInOrganization(task, user.organization)
-      }
-      return user.role === 'LEADER' && user.managedGroups.includes(task.groupName) && assignmentIncomplete
-    }
-
     if (userIsParticipant && ['进行中', '审核修改中'].includes(task.status) &&
       ['待提交', '退回修改'].includes(task.reviewStage ?? '待提交')) {
       return true
@@ -366,7 +357,6 @@ export const useAppStore = defineStore('app', () => {
     }
     return isTaskParticipant(task, user) ||
       task.reviewerName === user.name ||
-      task.createdByName === user.name ||
       isTaskActionableForUser(task, user)
   }
 
@@ -464,10 +454,10 @@ export const useAppStore = defineStore('app', () => {
   const scopedGroupWorkload = computed(() => buildGroupWorkload(visibleTaskItems.value))
 
   const businessMetrics = computed(() => {
-    const publishedTasks = visibleTaskItems.value.filter((task) => task.publicationStatus !== '草稿')
-    const completed = publishedTasks.filter((task) => task.status === '已完成').length
+    const dispatchedTasks = visibleTaskItems.value
+    const completed = dispatchedTasks.filter((task) => task.status === '已完成').length
     const today = new Date().toISOString().slice(0, 10)
-    const overdueTasks = publishedTasks.filter(
+    const overdueTasks = dispatchedTasks.filter(
       (task) => task.status !== '已完成' && task.deadline.slice(0, 10) < today,
     ).length
     const approvedHours = visibleWorkHours.value.filter((record) => record.reviewStatus === '已通过')
@@ -475,7 +465,7 @@ export const useAppStore = defineStore('app', () => {
       (total, record) => total + (record.creditedHours ?? record.hours) + (record.editorCreditedHours ?? 0),
       0,
     )
-    const archived = publishedTasks.filter((task) => task.status === '已完成' && task.archiveLink).length
+    const archived = dispatchedTasks.filter((task) => task.status === '已完成' && task.archiveLink).length
     const passedResults = submissionsRef.value.filter((submission) => submission.status === '已通过').length
     const weightedPerformance = performanceItemsRef.value.length
       ? performanceItemsRef.value.reduce((total, item) => total + item.weightedPerformance, 0)
@@ -486,13 +476,13 @@ export const useAppStore = defineStore('app', () => {
         }, 0)
 
     return {
-      completionRate: publishedTasks.length ? completed / publishedTasks.length : 0,
+      completionRate: dispatchedTasks.length ? completed / dispatchedTasks.length : 0,
       overdueTasks,
       effectiveHours,
       resultPassRate: submissionsRef.value.length ? passedResults / submissionsRef.value.length : 0,
       weightedPerformance,
       pendingAppeals: workHourAppealsRef.value.filter((item) => item.status === '待处理').length,
-      archiveRate: publishedTasks.length ? archived / publishedTasks.length : 0,
+      archiveRate: dispatchedTasks.length ? archived / dispatchedTasks.length : 0,
     }
   })
 
@@ -514,8 +504,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function canArchiveTask(task: Task) {
-    return task.publicationStatus === '已发布' &&
-      task.status === '待整理归档' &&
+    return task.status === '待整理归档' &&
       allRequiredWorkHoursApproved(task)
   }
 
@@ -684,13 +673,13 @@ export const useAppStore = defineStore('app', () => {
     refreshDerivedState()
   }
 
-  async function createDraft(input: PublishTaskInput): Promise<PublishTaskResult> {
+  async function createDraft(input: PublishTaskInput): Promise<Task> {
     const operator = requireRemoteWrite()
     if (!hasMenuPermission('PUBLISH_TASK')) {
       throw new Error('当前账号没有创建任务权限。')
     }
-    if (operator.role !== 'MINISTER' || input.publicationStatus !== '草稿') {
-      throw new Error('草稿由主席或部长创建。')
+    if (operator.role !== 'MINISTER') {
+      throw new Error('任务由主席或部长创建。')
     }
     if (input.participants.length && input.participants.filter((item) => item.isPrimary).length !== 1) {
       throw new Error('参与人中必须且只能指定一名主要负责人。')
@@ -710,7 +699,7 @@ export const useAppStore = defineStore('app', () => {
       ].sort((left, right) => left.publishDate.localeCompare(right.publishDate))
     }
     refreshDerivedState()
-    return { task: normalizedTask, calendarEntry }
+    return normalizedTask
   }
 
   async function createDraftBatch(input: PublishTaskInput, groupNames: string[]) {
@@ -718,8 +707,8 @@ export const useAppStore = defineStore('app', () => {
     if (!hasMenuPermission('PUBLISH_TASK')) {
       throw new Error('当前账号没有创建任务权限。')
     }
-    if (operator.role !== 'MINISTER' || input.publicationStatus !== '草稿') {
-      throw new Error('批量草稿由主席或部长创建。')
+    if (operator.role !== 'MINISTER') {
+      throw new Error('批量任务由主席或部长创建。')
     }
     const normalizedGroups = [...new Set(groupNames.map((name) => name.trim()).filter(Boolean))]
     if (normalizedGroups.length < 2) {

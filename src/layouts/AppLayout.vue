@@ -231,14 +231,6 @@ async function handleLogout() {
           <KeyRound class="h-[18px] w-[18px]" />
         </button>
         <button
-          title="退出登录"
-          aria-label="退出登录"
-          class="btn-danger btn-action hidden h-9 w-9 items-center justify-center rounded-md lg:inline-flex"
-          @click="handleLogout"
-        >
-          <LogOut class="h-[18px] w-[18px]" />
-        </button>
-        <button
           :title="themeToggleLabel"
           :aria-label="themeToggleLabel"
           class="btn-secondary btn-action inline-flex h-9 w-9 items-center justify-center rounded-md"
@@ -254,23 +246,31 @@ async function handleLogout() {
           class="ml-1 hidden h-9 min-w-0 items-center gap-2 border-l border-[color:var(--border-soft)] pl-3 sm:flex"
           aria-label="当前登录用户"
         >
-          <div class="min-w-0 text-right leading-tight">
+          <div class="min-w-0 max-w-[172px] text-left">
             <p
-              class="max-w-24 truncate text-xs font-semibold text-[color:var(--text-primary)] lg:max-w-32"
+              class="truncate text-[15px] font-semibold leading-5 tracking-[0.01em] text-[color:var(--text-primary)]"
               :title="store.currentUser.name"
             >
               {{ store.currentUser.name }}
             </p>
             <p
-              class="app-text-muted mt-0.5 hidden max-w-32 truncate text-[10px] lg:block"
+              class="mt-0.5 truncate font-mono text-[11px] font-medium leading-4 tracking-[0.04em] text-[color:var(--text-tertiary)]"
               :title="store.currentUser.studentNo"
             >
-              {{ store.currentUser.studentNo }}
+              学号 {{ store.currentUser.studentNo }}
             </p>
           </div>
           <span class="app-tag hidden shrink-0 rounded-md px-2 py-1 text-[10px] font-medium md:inline-flex">
             {{ store.roleLabel }}
           </span>
+          <button
+            type="button"
+            class="btn-danger btn-action inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs"
+            @click="handleLogout"
+          >
+            <LogOut class="h-4 w-4" />
+            <span class="hidden xl:inline">退出登录</span>
+          </button>
         </div>
       </template>
     </AppBrandHeader>

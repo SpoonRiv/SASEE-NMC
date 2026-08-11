@@ -13,7 +13,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useAppStore } from '@/stores/app'
-import type { MenuPermissionCode, PersonnelImportResult, User, UserRole } from '@/types/domain'
+import type { PersonnelImportResult, User, UserRole } from '@/types/domain'
 
 const store = useAppStore()
 
@@ -21,15 +21,6 @@ const keyword = ref('')
 const roleFilter = ref<'' | UserRole>('')
 const workGroupFilter = ref('')
 const memberView = ref<'organization' | 'name'>('organization')
-const permissionDrafts = ref<Record<UserRole, MenuPermissionCode[]>>({
-  COUNSELOR: [],
-  MINISTER: [],
-  LEADER: [],
-  CORE_MEMBER: [],
-})
-const permissionError = ref('')
-const permissionMessage = ref('')
-const savingPermissionRole = ref<UserRole | null>(null)
 const importFileInput = ref<HTMLInputElement | null>(null)
 const importTrigger = ref<HTMLButtonElement | null>(null)
 const importConfirmButton = ref<HTMLButtonElement | null>(null)
@@ -42,7 +33,7 @@ const importing = ref(false)
 const importResult = ref<PersonnelImportResult | null>(null)
 
 const MAX_IMPORT_FILE_SIZE = 2 * 1024 * 1024
-const ORGANIZATION_ROOT_NAME = '学生工作新闻媒体中心'
+const TOP_LEVEL_ORGANIZATIONS = ['本科学生会', '研究生会'] as const
 const pinyinNameCollator = new Intl.Collator('zh-CN-u-co-pinyin', {
   sensitivity: 'base',
   numeric: true,
@@ -51,18 +42,14 @@ const pinyinNameCollator = new Intl.Collator('zh-CN-u-co-pinyin', {
 const roleOptions: Array<{ value: UserRole; label: string }> = [
   { value: 'COUNSELOR', label: '辅导员' },
   { value: 'MINISTER', label: '主席部长' },
-  { value: 'LEADER', label: '副部长' },
-  { value: 'CORE_MEMBER', label: '成员' },
+  { value: 'LEADER', label: '组长' },
+  { value: 'CORE_MEMBER', label: '骨干' },
 ]
 const memberRoleOptions = roleOptions.filter((option) => option.value !== 'COUNSELOR')
 
-const canConfigurePermissions = computed(() => store.currentUser?.role === 'COUNSELOR')
 const canImportRoster = computed(() => store.currentUser?.role === 'COUNSELOR')
 const workGroupOptions = computed(() =>
   store.workGroups.map((group) => group.name).sort((left, right) => left.localeCompare(right, 'zh-CN')),
-)
-const calendarPermissionCode = computed<MenuPermissionCode | null>(
-  () => store.menuPermissionOptions.find((option) => option.label === '宣传日历')?.code ?? null,
 )
 const organizationUsers = computed(() => store.users.filter((user) => user.role !== 'COUNSELOR'))
 const filteredUsers = computed(() => {
@@ -96,24 +83,28 @@ const filteredUsers = computed(() => {
   })
 })
 const sortedFilteredUsers = computed(() => sortMembers(filteredUsers.value))
-const managementMembers = computed(() =>
-  sortMembers(organizationUsers.value.filter((user) => user.role === 'MINISTER')),
-)
-const workGroupTree = computed(() =>
-  workGroupOptions.value.map((groupName) => {
-    const members = organizationUsers.value.filter(
-      (user) => user.role !== 'MINISTER' && store.getJoinedGroups(user).includes(groupName),
-    )
+const organizationTree = computed(() =>
+  TOP_LEVEL_ORGANIZATIONS.map((organization) => {
+    const members = organizationUsers.value.filter((user) => user.organization === organization)
+    const groups = store.workGroups
+      .filter((group) => group.organization === organization)
+      .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'))
+      .map((group) => ({
+        name: group.name,
+        members: sortMembers(members.filter(
+          (user) => user.role !== 'MINISTER' && store.getJoinedGroups(user).includes(group.name),
+        )),
+      }))
     return {
-      name: groupName,
-      members: sortMembers(members),
+      name: organization,
+      members,
+      managementMembers: sortMembers(members.filter((user) => user.role === 'MINISTER')),
+      groups,
+      ungroupedMembers: sortMembers(members.filter(
+        (user) => user.role !== 'MINISTER' && !store.getJoinedGroups(user).length,
+      )),
     }
   }),
-)
-const ungroupedMembers = computed(() =>
-  sortMembers(organizationUsers.value.filter(
-    (user) => user.role !== 'MINISTER' && !store.getJoinedGroups(user).length,
-  )),
 )
 const activeFilterCount = computed(
   () =>
@@ -127,8 +118,8 @@ const importRoleSummary = computed(() => {
   }
   const labels: Record<string, string> = {
     MINISTER: '主席部长',
-    LEADER: '副部长',
-    CORE_MEMBER: '成员',
+    LEADER: '组长',
+    CORE_MEMBER: '骨干',
   }
   return ['MINISTER', 'LEADER', 'CORE_MEMBER']
     .filter((role) => (importResult.value?.roleCounts[role] ?? 0) > 0)
@@ -137,7 +128,7 @@ const importRoleSummary = computed(() => {
 })
 
 function roleText(role: UserRole) {
-  return roleOptions.find((option) => option.value === role)?.label ?? '成员'
+  return roleOptions.find((option) => option.value === role)?.label ?? '骨干'
 }
 
 function identityText(user: User) {
@@ -152,54 +143,6 @@ function sortMembers(users: User[]) {
   return [...users].sort((left, right) =>
     pinyinNameCollator.compare(left.name, right.name) || left.studentNo.localeCompare(right.studentNo),
   )
-}
-
-function memberCountForRole(role: UserRole) {
-  return store.users.filter((user) => user.role === role).length
-}
-
-function orderedPermissionCodes(role: UserRole, permissionCodes: MenuPermissionCode[]) {
-  const codes = new Set<MenuPermissionCode>(permissionCodes)
-  codes.add('ORGANIZATION')
-  if (calendarPermissionCode.value) {
-    codes.add(calendarPermissionCode.value)
-  }
-  if (role === 'MINISTER') {
-    codes.add('PUBLISH_TASK')
-  }
-  if (role === 'LEADER') {
-    codes.add('WORKHOURS')
-  }
-  return store.menuPermissionOptions
-    .filter((option) => codes.has(option.code))
-    .map((option) => option.code)
-}
-
-function effectivePermissionCodes(role: UserRole) {
-  const configured =
-    store.rolePermissions.find((item) => item.role === role)?.menuPermissions ?? []
-  return orderedPermissionCodes(role, configured)
-}
-
-function isRequiredPermission(role: UserRole, code: MenuPermissionCode) {
-  return code === 'ORGANIZATION' ||
-    code === calendarPermissionCode.value ||
-    (role === 'MINISTER' && code === 'PUBLISH_TASK') ||
-    (role === 'LEADER' && code === 'WORKHOURS')
-}
-
-function canEditRole(role: UserRole) {
-  return canConfigurePermissions.value && role !== 'COUNSELOR'
-}
-
-function clearPermissionFeedback() {
-  permissionError.value = ''
-  permissionMessage.value = ''
-}
-
-function handlePermissionChange(role: UserRole) {
-  clearPermissionFeedback()
-  void savePermissions(role)
 }
 
 function clearFilters() {
@@ -293,38 +236,6 @@ async function confirmPersonnelImport() {
   }
 }
 
-async function savePermissions(role: UserRole) {
-  if (!canEditRole(role) || savingPermissionRole.value) {
-    permissionDrafts.value[role] = effectivePermissionCodes(role)
-    return
-  }
-
-  const orderedCodes = orderedPermissionCodes(role, permissionDrafts.value[role])
-  savingPermissionRole.value = role
-  permissionError.value = ''
-  permissionMessage.value = ''
-  try {
-    await store.updateRoleMenuPermissions(role, orderedCodes)
-    permissionDrafts.value[role] = effectivePermissionCodes(role)
-    permissionMessage.value = `“${roleText(role)}”菜单权限已保存。`
-  } catch (error) {
-    permissionDrafts.value[role] = effectivePermissionCodes(role)
-    permissionError.value = error instanceof Error ? error.message : '保存失败，请稍后重试。'
-  } finally {
-    savingPermissionRole.value = null
-  }
-}
-
-watch(
-  () => store.rolePermissions.map((item) => `${item.role}:${item.menuPermissions.join(',')}`).join('|'),
-  () => {
-    for (const option of roleOptions) {
-      permissionDrafts.value[option.value] = effectivePermissionCodes(option.value)
-    }
-  },
-  { immediate: true },
-)
-
 watch(showImportDialog, (isOpen) => {
   document.body.style.overflow = isOpen ? 'hidden' : ''
 })
@@ -346,103 +257,6 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-3">
     <PageHeader title="组织成员" />
-
-    <section class="app-panel overflow-hidden">
-      <header class="flex flex-col gap-2 border-b border-[color:var(--border-soft)] px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-5">
-        <div>
-          <h2 class="font-semibold text-[color:var(--text-primary)]">
-            身份权限
-          </h2>
-          <p class="mt-1 text-sm text-[color:var(--text-secondary)]">
-            同一身份的所有成员共享一套菜单权限。
-          </p>
-        </div>
-        <p class="text-xs text-[color:var(--text-tertiary)]">
-          勾选后即时生效；灰色勾选为系统必选，组织成员与宣传日历全员固定。
-        </p>
-      </header>
-
-      <div class="overflow-x-auto">
-        <table class="w-full min-w-[920px] border-collapse text-sm">
-          <caption class="sr-only">
-            各身份可见菜单权限矩阵
-          </caption>
-          <thead class="bg-[color:var(--surface-secondary)] text-xs text-[color:var(--text-secondary)]">
-            <tr>
-              <th
-                scope="col"
-                class="sticky left-0 z-20 w-[150px] border-b border-r border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-4 py-3 text-left font-medium"
-              >
-                身份
-              </th>
-              <th
-                v-for="permission in store.menuPermissionOptions"
-                :key="permission.code"
-                scope="col"
-                class="min-w-[92px] border-b border-[color:var(--border-soft)] px-2 py-3 text-center font-medium"
-                :title="permission.description"
-              >
-                {{ permission.label }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[color:var(--border-soft)]">
-            <tr
-              v-for="roleOption in roleOptions"
-              :key="roleOption.value"
-              class="bg-[color:var(--surface-primary)]"
-            >
-              <th
-                scope="row"
-                class="sticky left-0 z-10 border-r border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] px-4 py-3 text-left"
-              >
-                <span class="inline-flex rounded-md bg-[color:var(--accent-soft)] px-2 py-1 text-xs font-medium text-[color:var(--accent)]">
-                  {{ roleOption.label }}
-                </span>
-                <span class="ml-2 whitespace-nowrap text-xs font-normal text-[color:var(--text-tertiary)]">
-                  {{ memberCountForRole(roleOption.value) }} 人
-                </span>
-              </th>
-              <td
-                v-for="permission in store.menuPermissionOptions"
-                :key="permission.code"
-                class="px-2 py-3 text-center"
-              >
-                <label
-                  class="inline-flex size-9 items-center justify-center rounded-md"
-                  :class="isRequiredPermission(roleOption.value, permission.code)
-                    ? 'cursor-not-allowed bg-[color:var(--surface-secondary)]'
-                    : canEditRole(roleOption.value)
-                      ? 'cursor-pointer hover:bg-[color:var(--accent-soft)]'
-                      : 'cursor-not-allowed'"
-                >
-                  <input
-                    v-model="permissionDrafts[roleOption.value]"
-                    type="checkbox"
-                    :value="permission.code"
-                    :disabled="!canEditRole(roleOption.value) || isRequiredPermission(roleOption.value, permission.code) || Boolean(savingPermissionRole)"
-                    class="size-4 accent-[color:var(--accent)]"
-                    @change="handlePermissionChange(roleOption.value)"
-                  >
-                  <span class="sr-only">
-                    {{ roleOption.label }}：{{ permission.label }}{{ isRequiredPermission(roleOption.value, permission.code) ? '，系统必选' : '' }}
-                  </span>
-                </label>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div
-        v-if="permissionError || permissionMessage"
-        class="border-t border-[color:var(--border-soft)] px-4 py-3 text-sm sm:px-5"
-        :class="permissionError ? 'text-red-700 dark:text-red-200' : 'text-emerald-700 dark:text-emerald-200'"
-        :role="permissionError ? 'alert' : 'status'"
-      >
-        {{ permissionError || permissionMessage }}
-      </div>
-    </section>
 
     <section class="app-panel overflow-hidden">
       <header class="border-b border-[color:var(--border-soft)] px-4 py-4 sm:px-5">
@@ -492,11 +306,12 @@ onBeforeUnmount(() => {
             </span>
             <a
               href="/人员名单导入模板.xlsx"
-              download="人员名单导入模板.xlsx"
+              download="成员与岗位更新参考模板.xlsx"
               class="btn-secondary inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs"
+              title="上传更新必须使用此参考模板，不能改工作表名和表头"
             >
               <Download :size="15" />
-              下载模板
+              下载参考模板
             </a>
             <template v-if="canImportRoster">
               <button
@@ -507,7 +322,7 @@ onBeforeUnmount(() => {
                 @click="chooseImportFile"
               >
                 <Upload :size="15" />
-                导入覆盖
+                上传更新
               </button>
               <input
                 ref="importFileInput"
@@ -646,9 +461,11 @@ onBeforeUnmount(() => {
 
       <div
         v-if="memberView === 'organization'"
-        class="p-3 sm:p-4 lg:p-5"
+        class="space-y-3 p-3 sm:p-4 lg:p-5"
       >
         <details
+          v-for="organization in organizationTree"
+          :key="organization.name"
           open
           class="tree-details overflow-hidden rounded-xl border border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] shadow-sm"
         >
@@ -660,24 +477,24 @@ onBeforeUnmount(() => {
               </span>
               <div class="min-w-0">
                 <h3 class="truncate text-base font-semibold text-[color:var(--text-primary)]">
-                  {{ ORGANIZATION_ROOT_NAME }}
+                  {{ organization.name }}
                 </h3>
                 <p class="mt-0.5 text-xs text-[color:var(--text-tertiary)]">
-                  主席部长直属中心，其余成员按工作组展开
+                  主席部长直属本组织，其余成员按所属工作组展开
                 </p>
               </div>
             </div>
             <span class="text-sm text-[color:var(--text-tertiary)]">
-              {{ organizationUsers.length }} 人
+              {{ organization.members.length }} 人
             </span>
           </summary>
 
           <div
             class="space-y-3 px-3 py-3 sm:px-5 sm:py-4"
-            aria-label="组织成员完整层级"
+            :aria-label="`${organization.name}组织成员层级`"
           >
             <details
-              v-if="managementMembers.length"
+              v-if="organization.managementMembers.length"
               open
               class="tree-details overflow-hidden rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--accent-soft)]/30"
             >
@@ -693,14 +510,14 @@ onBeforeUnmount(() => {
                   </h4>
                 </div>
                 <span class="text-sm text-[color:var(--text-tertiary)]">
-                  {{ managementMembers.length }} 人
+                  {{ organization.managementMembers.length }} 人
                 </span>
               </summary>
               <ul class="border-t border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] px-3 sm:px-4">
                 <li
-                  v-for="user in managementMembers"
+                  v-for="user in organization.managementMembers"
                   :key="user.id"
-                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(210px,1.3fr)_minmax(160px,1fr)_130px] sm:gap-4"
+                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_110px_130px] sm:gap-4"
                 >
                   <div class="flex min-w-0 items-center gap-3">
                     <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">{{ user.name.slice(0, 1) }}</span>
@@ -716,17 +533,18 @@ onBeforeUnmount(() => {
                   <p class="truncate text-sm text-[color:var(--text-secondary)]">
                     {{ user.postName }}
                   </p>
-                  <div class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    <p>{{ user.studentNo }}</p><p class="mt-0.5">
-                      {{ user.phone }}
-                    </p>
-                  </div>
+                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
+                    {{ user.studentNo }}
+                  </p>
+                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
+                    {{ user.phone }}
+                  </p>
                 </li>
               </ul>
             </details>
 
             <details
-              v-for="group in workGroupTree"
+              v-for="group in organization.groups"
               :key="group.name"
               open
               class="tree-details ml-3 overflow-hidden rounded-lg border border-[color:var(--border-soft)] sm:ml-6"
@@ -750,7 +568,7 @@ onBeforeUnmount(() => {
                 <li
                   v-for="user in group.members"
                   :key="user.id"
-                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(210px,1.3fr)_minmax(160px,1fr)_130px] sm:gap-4"
+                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_110px_130px] sm:gap-4"
                 >
                   <div class="flex min-w-0 items-center gap-3">
                     <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">{{ user.name.slice(0, 1) }}</span>
@@ -766,11 +584,12 @@ onBeforeUnmount(() => {
                   <p class="truncate text-sm text-[color:var(--text-secondary)]">
                     {{ user.postName }}
                   </p>
-                  <div class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    <p>{{ user.studentNo }}</p><p class="mt-0.5">
-                      {{ user.phone }}
-                    </p>
-                  </div>
+                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
+                    {{ user.studentNo }}
+                  </p>
+                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
+                    {{ user.phone }}
+                  </p>
                 </li>
               </ul>
               <p
@@ -782,7 +601,7 @@ onBeforeUnmount(() => {
             </details>
 
             <details
-              v-if="ungroupedMembers.length"
+              v-if="organization.ungroupedMembers.length"
               class="tree-details ml-3 overflow-hidden rounded-lg border border-dashed border-[color:var(--border-strong)] sm:ml-6"
             >
               <summary class="tree-summary flex cursor-pointer items-center justify-between gap-3 px-3.5 py-3 sm:px-4">
@@ -792,16 +611,18 @@ onBeforeUnmount(() => {
                     待分组成员
                   </h4>
                 </div>
-                <span class="text-sm text-[color:var(--text-tertiary)]">{{ ungroupedMembers.length }} 人</span>
+                <span class="text-sm text-[color:var(--text-tertiary)]">{{ organization.ungroupedMembers.length }} 人</span>
               </summary>
               <ul class="border-t border-[color:var(--border-soft)] px-4">
                 <li
-                  v-for="user in ungroupedMembers"
+                  v-for="user in organization.ungroupedMembers"
                   :key="user.id"
-                  class="flex items-center justify-between gap-4 border-b border-[color:var(--border-soft)] py-3 text-sm last:border-0"
+                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 text-sm last:border-0 sm:grid-cols-[minmax(160px,1fr)_minmax(150px,1fr)_110px_130px] sm:gap-4"
                 >
                   <span class="text-[15px] font-semibold text-[color:var(--text-primary)]">{{ user.name }}</span>
-                  <span class="text-[color:var(--text-secondary)]">{{ user.postName }} · {{ user.studentNo }}</span>
+                  <span class="text-[color:var(--text-secondary)]">{{ user.postName }}</span>
+                  <span class="text-[color:var(--text-tertiary)] sm:text-right">{{ user.studentNo }}</span>
+                  <span class="text-[color:var(--text-tertiary)] sm:text-right">{{ user.phone }}</span>
                 </li>
               </ul>
             </details>
@@ -821,10 +642,10 @@ onBeforeUnmount(() => {
                   姓名
                 </th>
                 <th class="w-[140px]">
-                  账号
+                  学号
                 </th>
                 <th class="w-[140px]">
-                  联系方式
+                  手机号
                 </th>
                 <th class="w-[120px]">
                   身份
@@ -890,9 +711,6 @@ onBeforeUnmount(() => {
               <h3 class="truncate font-medium text-[color:var(--text-primary)]">
                 {{ user.name }}
               </h3>
-              <p class="mt-1 text-xs text-[color:var(--text-secondary)]">
-                {{ user.studentNo }}
-              </p>
             </div>
             <span class="shrink-0 rounded-md bg-[color:var(--accent-soft)] px-2 py-1 text-xs font-medium text-[color:var(--accent)]">
               {{ identityText(user) }}
@@ -900,6 +718,22 @@ onBeforeUnmount(() => {
           </div>
 
           <dl class="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+            <div>
+              <dt class="text-xs text-[color:var(--text-tertiary)]">
+                学号
+              </dt>
+              <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
+                {{ user.studentNo }}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-xs text-[color:var(--text-tertiary)]">
+                手机号
+              </dt>
+              <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
+                {{ user.phone }}
+              </dd>
+            </div>
             <div>
               <dt class="text-xs text-[color:var(--text-tertiary)]">
                 岗位
@@ -914,14 +748,6 @@ onBeforeUnmount(() => {
               </dt>
               <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
                 {{ workGroupText(user) }}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-xs text-[color:var(--text-tertiary)]">
-                联系方式
-              </dt>
-              <dd class="mt-1 leading-5 text-[color:var(--text-primary)]">
-                {{ user.phone }}
               </dd>
             </div>
           </dl>
@@ -986,7 +812,7 @@ onBeforeUnmount(() => {
                 id="personnel-import-dialog-description"
                 class="mt-1.5 text-sm text-[color:var(--text-secondary)]"
               >
-                请确认本次导入文件和覆盖范围。
+                仅接受由“下载参考模板”取得并按原表头填写的 .xlsx 文件。
               </p>
             </div>
             <button
@@ -1021,9 +847,10 @@ onBeforeUnmount(() => {
                 确认后将执行以下操作：
               </p>
               <ul class="mt-1 list-disc space-y-0.5 pl-5">
-                <li>以该表格覆盖本科学生会当前人员名单；</li>
-                <li>名单外的本科学生会账号将被停用；</li>
-                <li>辅导员账号及其权限不受影响。</li>
+                <li>校验工作表名“工作人员名单”和 9 列原始表头，任一不符都不会更新；</li>
+                <li>逐行校验姓名、学号、岗位、工作组及重复数据，错误会提示具体行号；</li>
+                <li>校验通过后覆盖本科学生会成员与岗位，名单外账号将停用；</li>
+                <li>研究生会、辅导员账号及其权限不受影响。</li>
               </ul>
             </div>
 
@@ -1059,7 +886,7 @@ onBeforeUnmount(() => {
               :disabled="importing"
               @click="confirmPersonnelImport"
             >
-              {{ importing ? '导入中…' : '确认覆盖导入' }}
+              {{ importing ? '校验并更新中…' : '校验并上传更新' }}
             </button>
           </footer>
         </section>

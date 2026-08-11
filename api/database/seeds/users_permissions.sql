@@ -26,14 +26,17 @@ WITH default_permissions(role, permission_code) AS (
         ('MINISTER', 'TASKS'),
         ('MINISTER', 'WORKHOURS'),
         ('MINISTER', 'REPORTS'),
+        ('MINISTER', 'SETTINGS'),
         ('LEADER', 'ORGANIZATION'),
         ('LEADER', 'CALENDAR'),
         ('LEADER', 'TASKS'),
         ('LEADER', 'WORKHOURS'),
+        ('LEADER', 'SETTINGS'),
         ('CORE_MEMBER', 'ORGANIZATION'),
         ('CORE_MEMBER', 'CALENDAR'),
         ('CORE_MEMBER', 'TASKS'),
-        ('CORE_MEMBER', 'WORKHOURS')
+        ('CORE_MEMBER', 'WORKHOURS'),
+        ('CORE_MEMBER', 'SETTINGS')
 )
 INSERT OR IGNORE INTO user_menu_permissions (user_id, permission_code)
 SELECT users.id, default_permissions.permission_code
@@ -56,14 +59,17 @@ WITH default_role_permissions(role, permission_code) AS (
         ('MINISTER', 'TASKS'),
         ('MINISTER', 'WORKHOURS'),
         ('MINISTER', 'REPORTS'),
+        ('MINISTER', 'SETTINGS'),
         ('LEADER', 'ORGANIZATION'),
         ('LEADER', 'CALENDAR'),
         ('LEADER', 'TASKS'),
         ('LEADER', 'WORKHOURS'),
+        ('LEADER', 'SETTINGS'),
         ('CORE_MEMBER', 'ORGANIZATION'),
         ('CORE_MEMBER', 'CALENDAR'),
         ('CORE_MEMBER', 'TASKS'),
-        ('CORE_MEMBER', 'WORKHOURS')
+        ('CORE_MEMBER', 'WORKHOURS'),
+        ('CORE_MEMBER', 'SETTINGS')
 )
 INSERT OR IGNORE INTO role_menu_permissions (role, permission_code)
 SELECT role, permission_code FROM default_role_permissions;

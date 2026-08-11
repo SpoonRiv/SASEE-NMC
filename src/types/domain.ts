@@ -20,8 +20,6 @@ export type TaskStatus =
 
 export type WorkHourStatus = '待审核' | '已通过' | '已驳回'
 
-export type TaskPublicationStatus = '草稿' | '已发布'
-
 export type TaskReviewStage =
   | '待提交'
   | '部长初审'
@@ -70,8 +68,7 @@ export interface Activity {
   organization: string
   columnName: string
   status: string
-  plannedPublishTime: string
-  actualPublishTime?: string
+  publishDate: string
   ownerName: string
   summary: string
 }
@@ -81,8 +78,7 @@ export interface ActivityInput {
   organization: string
   columnName: string
   status: string
-  plannedPublishTime: string
-  actualPublishTime?: string
+  publishDate: string
   ownerName: string
   summary: string
 }
@@ -102,11 +98,9 @@ export interface Task {
   priority: '高' | '中' | '低'
   archiveLink?: string
   archiveTitle?: string
-  publicationStatus?: TaskPublicationStatus
   participants?: TaskParticipant[]
   reviewStage?: TaskReviewStage
   performanceWeight?: number
-  createdByName?: string
   reopenReason?: string
   updatedAt?: string
 }
@@ -138,7 +132,6 @@ export interface PublishTaskInput {
   deadline: string
   priority: Task['priority']
   needWorkHour: boolean
-  publicationStatus: TaskPublicationStatus
   participants: TaskParticipant[]
   performanceWeight: number
 }

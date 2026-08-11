@@ -77,7 +77,8 @@ SET name = (SELECT roster.name FROM personnel_roster roster WHERE roster.student
     phone = (SELECT roster.phone FROM personnel_roster roster WHERE roster.student_no = users.student_no),
     role = (SELECT roster.role FROM personnel_roster roster WHERE roster.student_no = users.student_no),
     post_name = (SELECT roster.department FROM personnel_roster roster WHERE roster.student_no = users.student_no),
-    identity_tag = (SELECT roster.identity_tag FROM personnel_roster roster WHERE roster.student_no = users.student_no),
+    identity_tag = CASE (SELECT roster.role FROM personnel_roster roster WHERE roster.student_no = users.student_no)
+        WHEN 'MINISTER' THEN '主席部长' WHEN 'LEADER' THEN '组长' ELSE '骨干' END,
     organization = '本科学生会',
     status = 'ACTIVE'
 WHERE student_no IN (SELECT student_no FROM personnel_roster);
@@ -87,7 +88,9 @@ INSERT INTO users (
 )
 SELECT roster.name, roster.student_no, roster.student_no,
        '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92',
-       roster.phone, roster.role, roster.department, roster.identity_tag, '本科学生会', 'ACTIVE'
+       roster.phone, roster.role, roster.department,
+       CASE roster.role WHEN 'MINISTER' THEN '主席部长' WHEN 'LEADER' THEN '组长' ELSE '骨干' END,
+       '本科学生会', 'ACTIVE'
 FROM personnel_roster roster
 WHERE NOT EXISTS (SELECT 1 FROM users existing WHERE existing.student_no = roster.student_no)
 ORDER BY roster.sort_order;

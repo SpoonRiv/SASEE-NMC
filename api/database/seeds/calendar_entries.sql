@@ -1,3 +1,5 @@
+-- 宣传日历领域只维护一个 publish_date：任务完结前表示预计日期，
+-- 任务完结后由整理归档角色改为实际发布日期。
 INSERT OR IGNORE INTO calendar_entries (
     id, publish_date, activity_title, task_name, group_name, owner_name, assignee_name, status,
     published_by, published_by_role, updated_by, updated_at

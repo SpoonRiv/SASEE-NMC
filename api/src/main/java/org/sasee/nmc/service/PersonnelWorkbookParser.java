@@ -73,7 +73,9 @@ final class PersonnelWorkbookParser {
         SheetReference selected = workbookHandler.sheets.stream()
             .filter(sheet -> WORKSHEET_NAME.equals(sheet.name()))
             .findFirst()
-            .orElse(workbookHandler.sheets.getFirst());
+            .orElseThrow(() -> invalidWorkbook(
+                "模板校验失败：工作表名必须保持为“" + WORKSHEET_NAME + "”，请重新下载参考模板后填写。"
+            ));
         Relationship relationship = relationshipsHandler.relationships.get(selected.relationshipId());
         if (relationship == null || relationship.external()) {
             throw invalidWorkbook("无法定位人员名单工作表。");
@@ -156,16 +158,16 @@ final class PersonnelWorkbookParser {
             RoleMapping mapping = mapRole(department);
             if ("LEADER".equals(mapping.role())) {
                 if (groupOne.isEmpty()) {
-                    warnings.add("第 " + row.number() + " 行副部长“" + name + "”未填写组别一，未绑定负责组。");
+                    warnings.add("第 " + row.number() + " 行组长“" + name + "”未填写组别一，未绑定负责组。");
                 } else {
                     groupNames.add(groupOne);
                 }
                 if (!groupTwo.isEmpty()) {
-                    warnings.add("第 " + row.number() + " 行副部长“" + name + "”的组别二已忽略。");
+                    warnings.add("第 " + row.number() + " 行组长“" + name + "”的组别二已忽略。");
                 }
             } else if ("CORE_MEMBER".equals(mapping.role())) {
                 if (groupOne.isEmpty() && groupTwo.isEmpty()) {
-                    warnings.add("第 " + row.number() + " 行成员“" + name + "”未绑定工作组。");
+                    warnings.add("第 " + row.number() + " 行骨干“" + name + "”未绑定工作组。");
                 }
                 if (!groupOne.isEmpty()) {
                     groupNames.add(groupOne);
@@ -234,19 +236,19 @@ final class PersonnelWorkbookParser {
     }
 
     private static RoleMapping mapRole(String department) {
-        if (department.contains("副部长")) {
-            return new RoleMapping("LEADER", "副部长");
+        if (department.contains("副部长") || department.contains("组长")) {
+            return new RoleMapping("LEADER", "组长");
         }
         if (department.contains("副主席")) {
-            return new RoleMapping("MINISTER", "副主席");
+            return new RoleMapping("MINISTER", "主席部长");
         }
         if (department.contains("部长")) {
-            return new RoleMapping("MINISTER", "部长");
+            return new RoleMapping("MINISTER", "主席部长");
         }
         if (department.contains("负责人")) {
-            return new RoleMapping("MINISTER", "负责人");
+            return new RoleMapping("MINISTER", "主席部长");
         }
-        return new RoleMapping("CORE_MEMBER", "成员");
+        return new RoleMapping("CORE_MEMBER", "骨干");
     }
 
     private static Map<String, byte[]> readArchive(byte[] workbookBytes) {

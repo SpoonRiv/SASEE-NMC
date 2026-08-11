@@ -95,15 +95,20 @@ public class MediaCenterService {
     private final List<OrganizationSummary> organizations = List.of(
         new OrganizationSummary(
             "本科学生会",
-            "人员名册通过标准 Excel 模板覆盖维护，包含主席团、宣传一部、宣传二部及各工作组。",
+            "本科学生组织，包含主席团、宣传一部、宣传二部及所属工作组。",
             List.of("主席团", "宣传一部", "宣传二部")
+        ),
+        new OrganizationSummary(
+            "研究生会",
+            "研究生学生组织，成员与岗位按所属部门和工作组维护。",
+            List.of("主席团", "宣传部门")
         )
     );
     private final List<RoleMatrixRow> roleMatrix = List.of(
         new RoleMatrixRow("辅导员", "学院老师", "宣传需求、全部工作积分与统计", "登记需求、权限配置、工作积分审核与申诉"),
         new RoleMatrixRow("主席部长", "副主席、部长、负责人", "本科学生会组织范围", "拆解需求、发布任务、维护日历、成果审核与归档"),
-        new RoleMatrixRow("副部长", "各工作组副部长", "负责的工作组", "分配本组成员、进度跟进、本人参与任务"),
-        new RoleMatrixRow("成员", "本科学生会成员", "本人参与的任务", "更新进度、填报工作积分")
+        new RoleMatrixRow("组长", "各工作组组长", "负责的工作组", "分配本组骨干、进度跟进、本人参与任务"),
+        new RoleMatrixRow("骨干", "本科学生会骨干", "本人参与的任务", "更新进度、填报工作积分")
     );
 
     public MediaCenterService() {
@@ -112,7 +117,7 @@ public class MediaCenterService {
     }
 
     public DashboardOverview getDashboardOverview() {
-        List<Task> tasks = getTasks();
+        List<Task> tasks = getDispatchedTasks();
         List<WorkHour> workHours = getWorkHours();
         List<Submission> submissions = getSubmissions();
         return new DashboardOverview(
@@ -249,7 +254,8 @@ public class MediaCenterService {
                 phone=(SELECT imported.phone FROM personnel_import imported WHERE imported.student_no=users.student_no),
                 role=(SELECT imported.role FROM personnel_import imported WHERE imported.student_no=users.student_no),
                 post_name=(SELECT imported.department FROM personnel_import imported WHERE imported.student_no=users.student_no),
-                identity_tag=(SELECT imported.identity_tag FROM personnel_import imported WHERE imported.student_no=users.student_no),
+                identity_tag=(SELECT CASE imported.role WHEN 'MINISTER' THEN '主席部长' WHEN 'LEADER' THEN '组长' ELSE '骨干' END
+                              FROM personnel_import imported WHERE imported.student_no=users.student_no),
                 organization='本科学生会',
                 status='ACTIVE'
             WHERE EXISTS (SELECT 1 FROM personnel_import imported WHERE imported.student_no=users.student_no);
@@ -259,7 +265,8 @@ public class MediaCenterService {
             )
             SELECT imported.name,imported.student_no,imported.volunteer_no,imported.student_no,
                    '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92',
-                   imported.phone,imported.role,imported.department,imported.identity_tag,
+                   imported.phone,imported.role,imported.department,
+                   CASE imported.role WHEN 'MINISTER' THEN '主席部长' WHEN 'LEADER' THEN '组长' ELSE '骨干' END,
                    '本科学生会','ACTIVE'
             FROM personnel_import imported
             WHERE NOT EXISTS (SELECT 1 FROM users existing WHERE existing.student_no=imported.student_no)
@@ -343,7 +350,7 @@ public class MediaCenterService {
     }
 
     public ReportsPayload getReportsPayload() {
-        List<Task> tasks = getTasks();
+        List<Task> tasks = getDispatchedTasks();
         return new ReportsPayload(
             buildTaskStatusBoard(tasks), buildGroupWorkload(tasks), buildBusinessMetrics(), buildPerformanceItems()
         );
@@ -352,16 +359,14 @@ public class MediaCenterService {
     public List<Activity> getActivities() {
         String sql = """
             SELECT a.id, a.title, a.organization, a.column_name, a.status,
-                   COALESCE(substr(a.planned_publish_time, 1, 10), ''),
-                   COALESCE(substr(a.actual_publish_time, 1, 10), ''),
-                   u.name, a.summary
+                   COALESCE(substr(a.publish_date, 1, 10), ''), u.name, a.summary
             FROM activities a
             JOIN users u ON u.id = a.owner_user_id
             ORDER BY a.id;
             """;
         return runQuery(sql).stream().map(line -> line.split("\t", -1)).map(columns -> new Activity(
             Long.parseLong(columns[0]), columns[1], columns[2], columns[3], columns[4],
-            emptyToNull(columns[5]), emptyToNull(columns[6]), columns[7], columns[8]
+            emptyToNull(columns[5]), columns[6], columns[7]
         )).toList();
     }
 
@@ -393,14 +398,16 @@ public class MediaCenterService {
         }
         long taskId = Long.parseLong(taskIdValue);
         requireOrganizationScope(operator, taskContext(taskId).organization());
-        String normalizedDate = activityDate(publishDate, "预计发布日期", true);
+        String normalizedDate = activityDate(publishDate, "发布日期", true);
         applySqlScript(transactionSql("""
             UPDATE tasks SET publish_date='%s',updated_at=CURRENT_TIMESTAMP WHERE id=%d;
             UPDATE calendar_entries SET publish_date='%s',updated_by='%s',updated_at='%s' WHERE id=%d;
+            UPDATE activities SET publish_date='%s',updated_at=CURRENT_TIMESTAMP
+            WHERE id=(SELECT activity_id FROM tasks WHERE id=%d);
             %s
             """.formatted(escapeSql(normalizedDate), taskId, escapeSql(normalizedDate), escapeSql(operator.name()),
-            escapeSql(currentTimestamp()), calendarEntryId,
-            auditSql(taskId, operator.id(), "维护宣传日历", "预计发布日期=" + normalizedDate))));
+            escapeSql(currentTimestamp()), calendarEntryId, escapeSql(normalizedDate), taskId,
+            auditSql(taskId, operator.id(), "维护宣传日历", "发布日期=" + normalizedDate))));
         return findCalendarEntry(calendarEntryId);
     }
 
@@ -434,6 +441,12 @@ public class MediaCenterService {
                 loadTaskParticipants(taskId), columns[16], columns[17], emptyToNull(columns[18]), columns[19]
             );
         }).toList();
+    }
+
+    private List<Task> getDispatchedTasks() {
+        return getTasks().stream()
+            .filter(task -> !"草稿".equals(task.publicationStatus()))
+            .toList();
     }
 
     public List<Submission> getSubmissions() {
@@ -632,15 +645,12 @@ public class MediaCenterService {
 
     public synchronized Activity createActivity(
         String title, String organization, String columnName, String status,
-        String plannedPublishTime, String actualPublishTime, String ownerName, String summary, Long operatorId
+        String publishDate, String ownerName, String summary, Long operatorId
     ) {
         IdentityAccount operator = requireRole(operatorId, "COUNSELOR", "MINISTER");
         String targetOrganization = requiredValue(organization, "所属组织");
         requireOrganizationScope(operator, targetOrganization);
         boolean counselorRequest = "COUNSELOR".equals(operator.role());
-        if (counselorRequest && !safeTrim(actualPublishTime).isEmpty()) {
-            throw new SecurityException("需求方不能填写实际发布日期。");
-        }
         if (counselorRequest && !safeTrim(ownerName).isEmpty() && !operator.name().equals(safeTrim(ownerName))) {
             throw new SecurityException("辅导员登记宣传需求时，需求方只能填写本人。");
         }
@@ -650,26 +660,25 @@ public class MediaCenterService {
         if (!targetOrganization.equals(owner.organization()) && !"COUNSELOR".equals(owner.role())) {
             throw new IllegalArgumentException("负责人不在该活动的组织范围内。");
         }
-        String plannedPublishDate = activityDate(plannedPublishTime, "计划发布日期", true);
-        String actualPublishDate = activityDate(actualPublishTime, "实际发布日期", false);
+        String normalizedPublishDate = activityDate(publishDate, "发布日期", true);
         long id = nextId("activities", 100);
         applySqlScript(transactionSql("""
             INSERT INTO activities (
-                id, title, organization, column_name, status, planned_publish_time, actual_publish_time,
+                id, title, organization, column_name, status, publish_date,
                 owner_user_id, summary, created_by, created_at, updated_at
-            ) VALUES (%d, '%s', '%s', '%s', '%s', %s, %s, %d, '%s', %d, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+            ) VALUES (%d, '%s', '%s', '%s', '%s', %s, %d, '%s', %d, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
             """.formatted(
             id, escapeSql(requiredValue(title, "活动名称")), escapeSql(targetOrganization),
             escapeSql(requiredValue(columnName, "所属栏目")),
             escapeSql(counselorRequest ? "待处理" : defaultValue(status, "筹备中")),
-            nullableSql(plannedPublishDate), nullableSql(actualPublishDate), owner.id(), escapeSql(safeTrim(summary)), operator.id()
+            nullableSql(normalizedPublishDate), owner.id(), escapeSql(safeTrim(summary)), operator.id()
         )));
         return findActivity(id);
     }
 
     public synchronized Activity updateActivity(
         Long activityId, String title, String organization, String columnName, String status,
-        String plannedPublishTime, String actualPublishTime, String ownerName, String summary, Long operatorId
+        String publishDate, String ownerName, String summary, Long operatorId
     ) {
         Activity current = findActivity(activityId);
         IdentityAccount operator = requireRole(operatorId, "COUNSELOR", "MINISTER");
@@ -680,21 +689,24 @@ public class MediaCenterService {
             if (createdBy.isEmpty() || Long.parseLong(createdBy) != operator.id()) {
                 throw new SecurityException("辅导员只能修改本人发起的宣传需求。");
             }
+            boolean hasCompletedTask = !"0".equals(runScalarQuery(
+                "SELECT COUNT(*) FROM tasks WHERE activity_id=" + activityId + " AND status='已完成';"
+            ));
+            if (hasCompletedTask && publishDate != null && !publishDate.equals(current.publishDate())) {
+                throw new SecurityException("任务完结后，实际发布日期只能由整理归档角色维护。");
+            }
         }
         String targetOrganization = defaultValue(organization, current.organization());
         requireOrganizationScope(operator, targetOrganization);
         IdentityAccount owner = counselorRequest
             ? findIdentityAccountByName(current.ownerName())
             : findIdentityAccountByName(defaultValue(ownerName, current.ownerName()));
-        String plannedPublishDate = activityDate(
-            defaultValue(plannedPublishTime, current.plannedPublishTime()), "计划发布日期", true
-        );
-        String actualPublishDate = counselorRequest ? current.actualPublishTime() : activityDate(
-            defaultValue(actualPublishTime, current.actualPublishTime()), "实际发布日期", false
+        String normalizedPublishDate = activityDate(
+            defaultValue(publishDate, current.publishDate()), "发布日期", true
         );
         applySqlScript(transactionSql("""
             UPDATE activities SET title = '%s', organization = '%s', column_name = '%s', status = '%s',
-                planned_publish_time = %s, actual_publish_time = %s, owner_user_id = %d, summary = '%s',
+                publish_date = %s, owner_user_id = %d, summary = '%s',
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = %d;
             UPDATE calendar_entries SET activity_title = '%s', updated_by = '%s', updated_at = '%s'
@@ -703,8 +715,7 @@ public class MediaCenterService {
             escapeSql(defaultValue(title, current.title())), escapeSql(targetOrganization),
             escapeSql(defaultValue(columnName, current.columnName())),
             escapeSql(counselorRequest ? current.status() : defaultValue(status, current.status())),
-            nullableSql(plannedPublishDate), nullableSql(actualPublishDate), owner.id(),
-            escapeSql(defaultValue(summary, current.summary())), activityId,
+            nullableSql(normalizedPublishDate), owner.id(), escapeSql(defaultValue(summary, current.summary())), activityId,
             escapeSql(defaultValue(title, current.title())), escapeSql(operator.name()), escapeSql(currentTimestamp()), activityId,
             counselorRequest ? 1 : 0
         )));
@@ -807,18 +818,23 @@ public class MediaCenterService {
         if ("已发布".equals(task.publicationStatus())) {
             throw new IllegalArgumentException("该任务已经正式发布。");
         }
-        if (safeTrim(task.groupName()).isEmpty() || task.participants().isEmpty() || task.participants().stream().noneMatch(TaskParticipant::isPrimary)) {
-            throw new IllegalArgumentException("正式发布前必须分配工作组、参与人和一名主要负责人。");
+        if (safeTrim(task.groupName()).isEmpty()) {
+            throw new IllegalArgumentException("任务下发前必须分配工作组。");
         }
+        boolean assignmentReady = !task.participants().isEmpty() &&
+            task.participants().stream().anyMatch(TaskParticipant::isPrimary);
         String storedDate = runScalarQuery("SELECT COALESCE(publish_date,'') FROM tasks WHERE id=" + taskId + ";");
         String date = defaultValue(publishDate, storedDate);
         date = activityDate(date, "预计发布时间", true);
         applySqlScript(transactionSql("""
-            UPDATE tasks SET publication_status = '已发布', publish_date = '%s', status = '进行中', updated_at = CURRENT_TIMESTAMP WHERE id = %d;
+            UPDATE tasks SET publication_status = '已发布', publish_date = '%s', status = '%s', updated_at = CURRENT_TIMESTAMP WHERE id = %d;
+            UPDATE activities SET status = '已转任务', updated_at = CURRENT_TIMESTAMP
+            WHERE id = %d AND status IN ('待处理', '已受理');
             %s
             %s
-            """.formatted(escapeSql(date), taskId, calendarInsertSql(taskId, date, operator), auditSql(taskId, operator.id(), "正式发布", "主席或部长发布草稿"))));
-        notifyTaskParticipants(taskId, "TASK_PUBLISHED", "任务已正式发布", task.taskName());
+            """.formatted(escapeSql(date), assignmentReady ? "进行中" : "待分配", taskId, task.activityId(),
+            calendarInsertSql(taskId, date, operator), auditSql(taskId, operator.id(), "任务下发", "主席或部长完成任务下发"))));
+        notifyTaskParticipants(taskId, "TASK_PUBLISHED", "任务已下发", task.taskName());
         return new PublishTaskResult(findTask(taskId), findCalendarEntryByTaskId(taskId));
     }
 
@@ -1324,6 +1340,7 @@ public class MediaCenterService {
         Set<String> requestedCodes = new LinkedHashSet<>(splitPipeValues(permissionCodes));
         requestedCodes.add("ORGANIZATION");
         requestedCodes.add("CALENDAR");
+        requestedCodes.add("SETTINGS");
         if ("MINISTER".equals(normalizedRole)) {
             requestedCodes.add("PUBLISH_TASK");
         }
@@ -1348,8 +1365,11 @@ public class MediaCenterService {
 
     public BootstrapPayload getBootstrapPayload() {
         refreshIdentityData();
+        List<Task> dispatchedTasks = getTasks().stream()
+            .filter(task -> !"草稿".equals(task.publicationStatus()))
+            .toList();
         return new BootstrapPayload(
-            getCurrentUser(), users, getActivities(), getCalendarEntries(), getTasks(),
+            getCurrentUser(), users, getActivities(), getCalendarEntries(), dispatchedTasks,
             getSubmissions(), getWorkHours(), getWorkHourAppeals(), workGroups, workflowStates,
             getDashboardOverview(), getOrganizationPayload(), getReportsPayload(), getNotifications()
         );
@@ -1919,6 +1939,13 @@ public class MediaCenterService {
         if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('calendar_entries') WHERE name='task_id';"))) {
             applySqlScript("ALTER TABLE calendar_entries ADD COLUMN task_id INTEGER REFERENCES tasks(id);");
         }
+        if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('activities') WHERE name='publish_date';"))) {
+            applySqlScript("""
+                ALTER TABLE activities ADD COLUMN publish_date TEXT;
+                UPDATE activities SET publish_date = COALESCE(NULLIF(actual_publish_time, ''), planned_publish_time)
+                WHERE publish_date IS NULL;
+                """);
+        }
         if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name='description';"))) {
             applySqlScript("ALTER TABLE tasks ADD COLUMN description TEXT NOT NULL DEFAULT '';");
         }
@@ -2169,11 +2196,11 @@ public class MediaCenterService {
 
     private String initialBusinessDataSql() {
         return transactionSql("""
-            INSERT INTO activities (id,title,organization,column_name,status,planned_publish_time,actual_publish_time,owner_user_id,summary,created_by)
+            INSERT INTO activities (id,title,organization,column_name,status,publish_date,owner_user_id,summary,created_by)
             VALUES
-              (101,'学院品牌活动专题宣传','本科学生会','学院重点活动','推进中','2026-09-18','2026-09-18',(SELECT id FROM users WHERE student_no='22374245'),'学院品牌活动的新闻、摄影和设计协同宣传。',(SELECT id FROM users WHERE student_no='ZY2403127')),
-              (102,'新生季专题推送','本科学生会','迎新专题','待发布','2026-09-23',NULL,(SELECT id FROM users WHERE student_no='22374245'),'迎新专题推送及配套视觉物料。',(SELECT id FROM users WHERE student_no='ZY2403127')),
-              (103,'学院专栏月度归档','本科学生会','专栏汇编','已归档','2026-09-10','2026-09-10',(SELECT id FROM users WHERE student_no='22374245'),'汇总学院专栏内容并保留完整归档记录。',(SELECT id FROM users WHERE student_no='ZY2403127'));
+              (101,'学院品牌活动专题宣传','本科学生会','学院重点活动','推进中','2026-09-18',(SELECT id FROM users WHERE student_no='22374245'),'学院品牌活动的新闻、摄影和设计协同宣传。',(SELECT id FROM users WHERE student_no='ZY2403127')),
+              (102,'新生季专题推送','本科学生会','迎新专题','已转任务','2026-09-23',(SELECT id FROM users WHERE student_no='22374245'),'迎新专题推送及配套视觉物料。',(SELECT id FROM users WHERE student_no='ZY2403127')),
+              (103,'学院专栏月度归档','本科学生会','专栏汇编','已归档','2026-09-10',(SELECT id FROM users WHERE student_no='22374245'),'汇总学院专栏内容并保留完整归档记录。',(SELECT id FROM users WHERE student_no='ZY2403127'));
 
             INSERT INTO tasks (id,activity_id,task_name,description,task_type,group_id,status,publication_status,publish_date,deadline,need_work_hour,priority,review_stage,archive_link,archive_title,created_by,primary_assignee_id,archived_at)
             VALUES
@@ -2251,9 +2278,9 @@ public class MediaCenterService {
                 ('COUNSELOR','TASKS'),('COUNSELOR','WORKHOURS'),
                 ('COUNSELOR','REPORTS'),('COUNSELOR','SETTINGS'),
                 ('MINISTER','ORGANIZATION'),('MINISTER','ACTIVITIES'),('MINISTER','CALENDAR'),
-                ('MINISTER','PUBLISH_TASK'),('MINISTER','TASKS'),('MINISTER','WORKHOURS'),('MINISTER','REPORTS'),
-                ('LEADER','ORGANIZATION'),('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),
-                ('CORE_MEMBER','ORGANIZATION'),('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'))
+                ('MINISTER','PUBLISH_TASK'),('MINISTER','TASKS'),('MINISTER','WORKHOURS'),('MINISTER','REPORTS'),('MINISTER','SETTINGS'),
+                ('LEADER','ORGANIZATION'),('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),('LEADER','SETTINGS'),
+                ('CORE_MEMBER','ORGANIZATION'),('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'),('CORE_MEMBER','SETTINGS'))
             INSERT OR IGNORE INTO user_menu_permissions(user_id,permission_code)
             SELECT u.id,d.permission_code FROM users u JOIN defaults d ON d.role=u.role
             WHERE u.status='ACTIVE'
@@ -2278,9 +2305,9 @@ public class MediaCenterService {
                 ('COUNSELOR','TASKS'),('COUNSELOR','WORKHOURS'),
                 ('COUNSELOR','REPORTS'),('COUNSELOR','SETTINGS'),
                 ('MINISTER','ORGANIZATION'),('MINISTER','ACTIVITIES'),('MINISTER','CALENDAR'),
-                ('MINISTER','PUBLISH_TASK'),('MINISTER','TASKS'),('MINISTER','WORKHOURS'),('MINISTER','REPORTS'),
-                ('LEADER','ORGANIZATION'),('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),
-                ('CORE_MEMBER','ORGANIZATION'),('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'))
+                ('MINISTER','PUBLISH_TASK'),('MINISTER','TASKS'),('MINISTER','WORKHOURS'),('MINISTER','REPORTS'),('MINISTER','SETTINGS'),
+                ('LEADER','ORGANIZATION'),('LEADER','CALENDAR'),('LEADER','TASKS'),('LEADER','WORKHOURS'),('LEADER','SETTINGS'),
+                ('CORE_MEMBER','ORGANIZATION'),('CORE_MEMBER','CALENDAR'),('CORE_MEMBER','TASKS'),('CORE_MEMBER','WORKHOURS'),('CORE_MEMBER','SETTINGS'))
             INSERT OR IGNORE INTO role_menu_permissions(role,permission_code)
             SELECT d.role,d.permission_code FROM defaults d
             WHERE NOT EXISTS (SELECT 1 FROM role_menu_permissions p WHERE p.role=d.role);
@@ -2301,10 +2328,14 @@ public class MediaCenterService {
             SELECT id, 'PUBLISH_TASK' FROM users WHERE role='MINISTER' AND status='ACTIVE';
             INSERT OR IGNORE INTO user_menu_permissions(user_id, permission_code)
             SELECT id, 'ORGANIZATION' FROM users WHERE status='ACTIVE';
+            INSERT OR IGNORE INTO user_menu_permissions(user_id, permission_code)
+            SELECT id, 'SETTINGS' FROM users WHERE status='ACTIVE';
             INSERT OR IGNORE INTO role_menu_permissions(role, permission_code)
             VALUES('MINISTER', 'PUBLISH_TASK'),('LEADER', 'WORKHOURS'),
                   ('COUNSELOR', 'ORGANIZATION'),('MINISTER', 'ORGANIZATION'),
-                  ('LEADER', 'ORGANIZATION'),('CORE_MEMBER', 'ORGANIZATION');
+                  ('LEADER', 'ORGANIZATION'),('CORE_MEMBER', 'ORGANIZATION'),
+                  ('COUNSELOR', 'SETTINGS'),('MINISTER', 'SETTINGS'),
+                  ('LEADER', 'SETTINGS'),('CORE_MEMBER', 'SETTINGS');
             """);
     }
 

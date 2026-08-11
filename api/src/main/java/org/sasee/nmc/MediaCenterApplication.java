@@ -154,8 +154,7 @@ public class MediaCenterApplication {
                 RequestBody body = requestBody(exchange);
                 sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.createActivity(
                     body.string("title"), body.string("organization"), body.string("columnName"), body.string("status"),
-                    body.string("plannedPublishTime"), body.string("actualPublishTime"), body.string("ownerName"),
-                    body.string("summary"), body.longValue("operatorId")
+                    body.string("publishDate"), body.string("ownerName"), body.string("summary"), body.longValue("operatorId")
                 )));
                 return;
             }
@@ -165,9 +164,8 @@ public class MediaCenterApplication {
                 RequestBody body = requestBody(exchange);
                 sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.updateActivity(
                     Long.parseLong(activityMatcher.group(1)), body.string("title"), body.string("organization"),
-                    body.string("columnName"), body.string("status"), body.string("plannedPublishTime"),
-                    body.string("actualPublishTime"), body.string("ownerName"), body.string("summary"),
-                    body.longValue("operatorId")
+                    body.string("columnName"), body.string("status"), body.string("publishDate"),
+                    body.string("ownerName"), body.string("summary"), body.longValue("operatorId")
                 )));
                 return;
             }

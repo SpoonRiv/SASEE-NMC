@@ -28,10 +28,16 @@ function studentUser(
   phone: string,
   role: User['role'],
   postName: string,
-  identityTag: string,
+  _identityTag: string,
   managedGroups: WorkGroupName[] = [],
   groupNames: WorkGroupName[] = [],
 ): User {
+  const roleLabel = {
+    COUNSELOR: '辅导员',
+    MINISTER: '主席部长',
+    LEADER: '组长',
+    CORE_MEMBER: '骨干',
+  }[role]
   return {
     id,
     loginName: studentNo,
@@ -41,13 +47,13 @@ function studentUser(
     phone,
     role,
     postName,
-    identityTag,
+    identityTag: roleLabel,
     organization: '本科学生会',
     managedGroups,
     groupIds: groupNames.map((groupName) => WORK_GROUP_IDS[groupName]),
     menuPermissions: role === 'MINISTER'
-      ? ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS']
-      : ['ORGANIZATION', 'CALENDAR', 'TASKS', 'WORKHOURS'],
+      ? ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS']
+      : ['ORGANIZATION', 'CALENDAR', 'TASKS', 'WORKHOURS', 'SETTINGS'],
   }
 }
 
@@ -182,8 +188,7 @@ export const activities: Activity[] = [
     organization: '本科学生会',
     columnName: '学院重点活动',
     status: '已转任务',
-    plannedPublishTime: '2026-09-18',
-    actualPublishTime: '2026-09-18',
+    publishDate: '2026-09-18',
     ownerName: '赵金昊',
     summary: '需求方提交学院重点活动宣传目标和素材，主席部长受理后拆解为各工作组任务。',
   },
@@ -192,8 +197,8 @@ export const activities: Activity[] = [
     title: '新生季专题推送',
     organization: '本科学生会',
     columnName: '迎新专题',
-    status: '待处理',
-    plannedPublishTime: '2026-09-23',
+    status: '已转任务',
+    publishDate: '2026-09-23',
     ownerName: '易智恒',
     summary: '需求方提出迎新专题宣传需求，等待主席部长受理并形成任务编排。',
   },
@@ -203,8 +208,7 @@ export const activities: Activity[] = [
     organization: '本科学生会',
     columnName: '专栏汇编',
     status: '已完成',
-    plannedPublishTime: '2026-09-10',
-    actualPublishTime: '2026-09-10',
+    publishDate: '2026-09-10',
     ownerName: '赵金昊',
     summary: '需求已完成任务拆解、执行、发布与归档，需求方可查看完整办理进度。',
   },

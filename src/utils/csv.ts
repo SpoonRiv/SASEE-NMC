@@ -24,6 +24,22 @@ export function downloadCsv(filename: string, rows: CsvCell[][]) {
   downloadBlob(filename, new Blob([serializeCsv(rows)], { type: 'text/csv;charset=utf-8' }))
 }
 
+export async function downloadWorkbook(filename: string, sheets: Array<{ name: string; rows: CsvCell[][] }>) {
+  const XLSX = await import('xlsx')
+  const workbook = XLSX.utils.book_new()
+  sheets.forEach(({ name, rows }) => {
+    const worksheet = XLSX.utils.aoa_to_sheet(rows)
+    const columnCount = rows.reduce((maximum, row) => Math.max(maximum, row.length), 0)
+    worksheet['!cols'] = Array.from({ length: columnCount }, (_, index) => ({
+      wch: Math.min(Math.max(...rows.map((row) => String(row[index] ?? '').length), 10) + 2, 36),
+    }))
+    XLSX.utils.book_append_sheet(workbook, worksheet, name)
+  })
+  XLSX.writeFile(workbook, filename, { compression: true })
+}
+
+export const downloadXlsx = downloadWorkbook
+
 export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')

@@ -54,8 +54,7 @@ public final class ApiModels {
         String organization,
         String columnName,
         String status,
-        String plannedPublishTime,
-        String actualPublishTime,
+        String publishDate,
         String ownerName,
         String summary
     ) {

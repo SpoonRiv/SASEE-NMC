@@ -502,9 +502,8 @@ async function runSmokeTest() {
   assert(activity?.id, 'bootstrap 中没有本科学生会活动。')
   assert(bootstrap.workGroups.some((group) => group.name === temporaryGroupName), '临时第二工作组未刷新到模型。')
   assert(
-    bootstrap.activities.every((item) => /^\d{4}-\d{2}-\d{2}$/.test(item.plannedPublishTime) &&
-      (!item.actualPublishTime || /^\d{4}-\d{2}-\d{2}$/.test(item.actualPublishTime))),
-    '活动发布日期必须只精确到日。',
+    bootstrap.activities.every((item) => /^\d{4}-\d{2}-\d{2}$/.test(item.publishDate)),
+    '活动发布日期必须只保留一个日期字段且只保留日期精度。',
   )
   assert(bootstrap.organization.rolePermissions?.length === 4, 'bootstrap 应返回四类身份权限。')
   const ministerPermissions = bootstrap.organization.rolePermissions
@@ -530,9 +529,15 @@ async function runSmokeTest() {
   )
   const ministerUsers = bootstrap.users.filter((user) => user.role === 'MINISTER')
   assert(ministerUsers.length === 4, '应有四名副主席、部长或负责人账号。')
-  assert(rosterUsers.filter((user) => user.role === 'LEADER').length === 7, '应有七名副部长组长。')
-  assert(rosterUsers.filter((user) => user.role === 'CORE_MEMBER').length === 29, '应有二十九名普通成员。')
-  assert(leader.managedGroups.includes('机动组'), '机动组副部长未获得负责组。')
+  assert(rosterUsers.filter((user) => user.role === 'LEADER').length === 7, '应有七名组长。')
+  assert(rosterUsers.filter((user) => user.role === 'CORE_MEMBER').length === 29, '应有二十九名骨干。')
+  const expectedRoleLabels = { COUNSELOR: '辅导员', MINISTER: '主席部长', LEADER: '组长', CORE_MEMBER: '骨干' }
+  assert(
+    bootstrap.users.every((user) => user.identityTag === expectedRoleLabels[user.role]),
+    '用户可见身份标签必须统一为四身份文案。',
+  )
+  assert(bootstrap.users.every((user) => user.menuPermissions.includes('SETTINGS')), '所有身份必须可见流程配置菜单。')
+  assert(leader.managedGroups.includes('机动组'), '机动组组长未获得负责组。')
   const mobileGroup = bootstrap.workGroups.find((group) => group.name === '机动组')
   assert(mobileGroup && coreMember.groupIds.includes(mobileGroup.id), '董奕豪未加入机动组。')
   const designGroup = bootstrap.workGroups.find((group) => group.name === '设计组')
@@ -553,25 +558,30 @@ async function runSmokeTest() {
     .find((item) => item.role === 'LEADER')?.menuPermissions ?? []
   assert(initialLeaderPermissions.includes('WORKHOURS'), '组长身份必须固定拥有 WORKHOURS 菜单权限。')
   assert(initialLeaderPermissions.includes('ORGANIZATION'), '组长身份必须固定拥有 ORGANIZATION 菜单权限。')
+  assert(initialLeaderPermissions.includes('SETTINGS'), '组长身份必须固定拥有 SETTINGS 菜单权限。')
   const initialCorePermissions = bootstrap.organization.rolePermissions
     .find((item) => item.role === 'CORE_MEMBER')?.menuPermissions ?? []
-  assert(initialCorePermissions.includes('ORGANIZATION'), '普通成员必须固定拥有 ORGANIZATION 菜单权限。')
+  assert(initialCorePermissions.includes('ORGANIZATION'), '骨干必须固定拥有 ORGANIZATION 菜单权限。')
+  assert(initialCorePermissions.includes('SETTINGS'), '骨干必须固定拥有 SETTINGS 菜单权限。')
   const mandatoryLeaderPermissions = await expectSuccess('/api/roles/LEADER/permissions', {
     method: 'PATCH',
     body: { permissionCodes: 'CALENDAR', operatorId: counselor.id },
   })
   assert(mandatoryLeaderPermissions.menuPermissions.includes('WORKHOURS'), '权限更新不能移除组长 WORKHOURS 权限。')
   assert(mandatoryLeaderPermissions.menuPermissions.includes('ORGANIZATION'), '权限更新不能移除全员 ORGANIZATION 权限。')
+  assert(mandatoryLeaderPermissions.menuPermissions.includes('SETTINGS'), '权限更新不能移除全员 SETTINGS 权限。')
   const mandatoryCorePermissions = await expectSuccess('/api/roles/CORE_MEMBER/permissions', {
     method: 'PATCH',
     body: { permissionCodes: 'CALENDAR', operatorId: counselor.id },
   })
-  assert(mandatoryCorePermissions.menuPermissions.includes('ORGANIZATION'), '权限更新不能移除普通成员 ORGANIZATION 权限。')
+  assert(mandatoryCorePermissions.menuPermissions.includes('ORGANIZATION'), '权限更新不能移除骨干 ORGANIZATION 权限。')
+  assert(mandatoryCorePermissions.menuPermissions.includes('SETTINGS'), '权限更新不能移除骨干 SETTINGS 权限。')
   const mandatoryMinisterPermissions = await expectSuccess('/api/roles/MINISTER/permissions', {
     method: 'PATCH',
     body: { permissionCodes: 'CALENDAR', operatorId: counselor.id },
   })
   assert(mandatoryMinisterPermissions.menuPermissions.includes('ORGANIZATION'), '权限更新不能移除主席部长 ORGANIZATION 权限。')
+  assert(mandatoryMinisterPermissions.menuPermissions.includes('SETTINGS'), '权限更新不能移除主席部长 SETTINGS 权限。')
   assert(mandatoryMinisterPermissions.menuPermissions.includes('PUBLISH_TASK'), '权限更新不能移除主席部长 PUBLISH_TASK 权限。')
   await expectSuccess('/api/roles/LEADER/permissions', {
     method: 'PATCH',
@@ -698,7 +708,7 @@ async function runSmokeTest() {
       organization: activity.organization,
       columnName: '测试栏目',
       status: '待发布',
-      plannedPublishTime: '2030-08-10 18:00',
+      publishDate: '2030-08-10 18:00',
       ownerName: counselor.name,
       summary: '带时分的活动日期应被拒绝。',
       operatorId: counselor.id,
@@ -711,15 +721,14 @@ async function runSmokeTest() {
       organization: activity.organization,
       columnName: '测试栏目',
       status: '待发布',
-      plannedPublishTime: '2030-08-10',
-      actualPublishTime: '2030-08-11',
+      publishDate: '2030-08-10',
       ownerName: counselor.name,
       summary: '活动发布日期只保存到日。',
       operatorId: initialReviewer.id,
     },
   })
-  assert(datedActivity.plannedPublishTime === '2030-08-10', '活动计划发布日期保存精度不正确。')
-  assert(datedActivity.actualPublishTime === '2030-08-11', '活动实际发布日期保存精度不正确。')
+  assert(datedActivity.publishDate === '2030-08-10', '活动单一发布日期保存精度不正确。')
+  assert(!('plannedPublishTime' in datedActivity) && !('actualPublishTime' in datedActivity), '活动接口不应再返回计划/实际双日期字段。')
 
   step('验证辅导员只能登记和维护本人发起的宣传需求')
   const counselorDemandBody = {
@@ -727,7 +736,7 @@ async function runSmokeTest() {
     organization: activity.organization,
     columnName: '需求测试',
     status: '已归档',
-    plannedPublishTime: '2030-08-12',
+    publishDate: '2030-08-12',
     ownerName: counselor.name,
     summary: '需求方只提交需求，不维护任务或实际发布日期。',
     operatorId: counselor.id,
@@ -736,17 +745,13 @@ async function runSmokeTest() {
     method: 'POST',
     body: { ...counselorDemandBody, ownerName: secondCounselor.name },
   }, 403)
-  await expectFailure('/api/activities', {
-    method: 'POST',
-    body: { ...counselorDemandBody, actualPublishTime: '2030-08-13' },
-  }, 403)
   const counselorDemand = await expectSuccess('/api/activities', {
     method: 'POST',
     body: counselorDemandBody,
   })
   assert(
-    counselorDemand.ownerName === counselor.name && counselorDemand.status === '待处理' && !counselorDemand.actualPublishTime,
-    '辅导员新需求必须以本人为需求方、固定为待处理且不含实际发布日期。',
+    counselorDemand.ownerName === counselor.name && counselorDemand.status === '待处理' && counselorDemand.publishDate === '2030-08-12',
+    '辅导员新需求必须以本人为需求方、固定为待处理并维护单一预计发布日期。',
   )
   await expectFailure(`/api/activities/${counselorDemand.id}`, {
     method: 'PATCH',
@@ -758,15 +763,15 @@ async function runSmokeTest() {
       title: '辅导员宣传需求边界测试（补充）',
       ownerName: secondCounselor.name,
       status: '已归档',
-      actualPublishTime: '2030-08-13',
+      publishDate: '2030-08-13',
       operatorId: counselor.id,
     },
   })
   assert(
     counselorDemandUpdated.title.endsWith('（补充）') &&
       counselorDemandUpdated.ownerName === counselor.name &&
-      counselorDemandUpdated.status === '待处理' && !counselorDemandUpdated.actualPublishTime,
-    '辅导员补充本人需求时必须保留负责人、受理状态和实际发布日期。',
+      counselorDemandUpdated.status === '待处理' && counselorDemandUpdated.publishDate === '2030-08-13',
+    '辅导员补充本人需求时必须保留负责人、受理状态并继续维护单一预计发布日期。',
   )
 
   const suffix = Date.now()
@@ -976,7 +981,14 @@ async function runSmokeTest() {
     },
   })
   const taskId = draftResult.task?.id
-  assert(taskId, '创建主流程草稿后未返回任务编号。')
+  assert(taskId, '任务草稿创建后未返回任务编号。')
+  const draftBootstrap = await expectSuccess('/api/dashboard/bootstrap')
+  assert(
+    !draftBootstrap.tasks.some((item) => item.id === taskId) &&
+      !draftBootstrap.calendarEntries.some((item) => item.taskId === taskId) &&
+      draftBootstrap.activities.some((item) => item.id === activity.id && item.status === '已受理'),
+    '未下发内容不得进入任务中心或宣传日历，并应继续留在宣传需求。',
+  )
   assert(draftResult.task.publicationStatus === '草稿' && draftResult.calendarEntry === null, '草稿状态或日历投影不正确。')
   assertNumberNear(draftResult.task.performanceWeight, performanceWeight, '任务绩效权重保存错误')
   await expectFailure(`/api/tasks/${taskId}/assignment`, {
@@ -1006,10 +1018,17 @@ async function runSmokeTest() {
   assert(published.task?.publicationStatus === '已发布', '主席部长发布后任务状态不正确。')
   assert(published.calendarEntry?.taskName === taskName, '正式发布未自动生成对应日历。')
   assert(published.calendarEntry?.publishedByRole === 'MINISTER', '宣传日历发布身份必须记录为主席部长。')
+  const dispatchedBootstrap = await expectSuccess('/api/dashboard/bootstrap')
+  assert(
+    dispatchedBootstrap.tasks.some((item) => item.id === taskId && item.status === '进行中') &&
+      dispatchedBootstrap.calendarEntries.some((item) => item.taskId === taskId) &&
+      dispatchedBootstrap.activities.some((item) => item.id === activity.id && item.status === '已转任务'),
+    '任务下发后必须同时进入任务中心和宣传日历，并将宣传需求标记为已转任务。',
+  )
   const calendarEntryId = published.calendarEntry?.id
   assert(calendarEntryId, '正式发布后未返回日历编号。')
 
-  step('验证日历只接受日期，并联动更新任务预计发布日期')
+  step('验证宣传日历只维护一个日期，并联动更新任务与活动发布日期')
   await expectFailure(`/api/calendar/${calendarEntryId}`, {
     method: 'PATCH',
     body: { publishDate: localDate(6), operatorId: counselor.id },
@@ -1030,8 +1049,9 @@ async function runSmokeTest() {
   assert(updatedCalendar.publishDate === linkedPublishDate, '宣传日历日期更新失败。')
   assert(
     runTemporarySql(`SELECT publish_date FROM tasks WHERE id=${taskId};`) === linkedPublishDate &&
-      runTemporarySql(`SELECT publish_date FROM calendar_entries WHERE id=${calendarEntryId};`) === linkedPublishDate,
-    '日历日期未同时联动到任务和日历记录。',
+      runTemporarySql(`SELECT publish_date FROM calendar_entries WHERE id=${calendarEntryId};`) === linkedPublishDate &&
+      runTemporarySql(`SELECT publish_date FROM activities WHERE id=${activity.id};`) === linkedPublishDate,
+    '日历日期未同时联动到任务、活动和日历记录。',
   )
   runTemporarySql(`DELETE FROM users WHERE id=${foreignMinisterId};`)
 

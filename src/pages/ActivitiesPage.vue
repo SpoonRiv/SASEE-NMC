@@ -18,8 +18,7 @@ const form = reactive({
   organization: '本科学生会',
   columnName: '',
   status: '待发布',
-  plannedPublishTime: '',
-  actualPublishTime: '',
+  publishDate: '',
   ownerName: '',
   summary: '',
 })
@@ -37,6 +36,7 @@ const ownerOptions = computed(() => store.users.filter((user) =>
 ))
 
 const requestStatuses = ['待处理', '待补充', '已受理', '已转任务', '已完成'] as const
+const channelOptions = ['推送', '新闻', '视频', '平面'] as const
 
 const filteredActivities = computed(() => {
   const normalizedKeyword = keyword.value.trim().toLocaleLowerCase()
@@ -88,6 +88,17 @@ function dateOnly(value?: string) {
   return value?.slice(0, 10) ?? ''
 }
 
+function selectedChannels() {
+  return channelOptions.filter((channel) => form.columnName.split(/[、,，/]/).map((item) => item.trim()).includes(channel))
+}
+
+function toggleChannel(channel: typeof channelOptions[number]) {
+  const channels = selectedChannels()
+  form.columnName = channels.includes(channel)
+    ? channels.filter((item) => item !== channel).join('、')
+    : [...channels, channel].join('、')
+}
+
 function openEditor(activity?: Activity) {
   if (activity && !canEditRequest(activity)) return
   editingId.value = activity?.id ?? null
@@ -97,8 +108,7 @@ function openEditor(activity?: Activity) {
     : receivingOrganization.value) ?? '本科学生会'
   form.columnName = activity?.columnName ?? ''
   form.status = activity ? displayStatus(activity.status) : '待处理'
-  form.plannedPublishTime = dateOnly(activity?.plannedPublishTime)
-  form.actualPublishTime = dateOnly(activity?.actualPublishTime)
+  form.publishDate = dateOnly(activity?.publishDate)
   form.ownerName = activity?.ownerName ?? store.currentUser?.name ?? ''
   form.summary = activity?.summary ?? ''
   formError.value = ''
@@ -110,7 +120,7 @@ function closeEditor() {
 }
 
 async function saveActivity() {
-  if (!form.title.trim() || !form.columnName.trim() || !form.plannedPublishTime || !form.ownerName.trim() || !form.summary.trim()) {
+  if (!form.title.trim() || !form.columnName.trim() || !form.publishDate || !form.ownerName.trim() || !form.summary.trim()) {
     formError.value = '请完整填写需求主题、宣传形式、期望发布日期、需求方和需求说明。'
     return
   }
@@ -121,10 +131,8 @@ async function saveActivity() {
       title: form.title.trim(),
       organization: form.organization.trim(),
       columnName: form.columnName.trim(),
-      status: form.status,
-      plannedPublishTime: form.plannedPublishTime,
-      // 活动仍作为兼容数据载体；实际发布日期仅由主席或部长在流程完成后维护。
-      actualPublishTime: form.actualPublishTime || undefined,
+      publishDate: form.publishDate,
+      status: isCounselor.value ? '待处理' : form.status,
       ownerName: form.ownerName.trim(),
       summary: form.summary.trim(),
     }, editingId.value ?? undefined)
@@ -141,9 +149,9 @@ async function saveActivity() {
   <div class="space-y-3">
     <PageHeader title="宣传需求" />
 
-    <section class="app-panel overflow-hidden">
+    <section class="app-panel flex min-h-[calc(100vh-8.5rem)] flex-col overflow-hidden">
       <div class="border-b border-[color:var(--border-soft)] p-3">
-        <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_180px_auto_auto]">
+        <div class="grid gap-2 md:grid-cols-[minmax(260px,1fr)_180px_auto]">
           <label class="relative">
             <span class="sr-only">搜索宣传需求</span>
             <Search class="app-text-soft pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
@@ -170,30 +178,37 @@ async function saveActivity() {
               {{ status }}
             </option>
           </select>
-          <button
-            type="button"
-            class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
-            :disabled="!keyword && !statusFilter"
-            @click="resetFilters"
-          >
-            <RotateCcw class="h-4 w-4" />
-            重置
-          </button>
-          <div class="flex min-w-0 items-center justify-between gap-2 xl:justify-end">
-            <span class="app-tag shrink-0 rounded-md px-2.5 py-1.5 text-xs">共 {{ store.visibleActivities.length }} 条需求</span>
+          <div class="flex min-w-0 items-center justify-end gap-2">
+            <button
+              type="button"
+              class="btn-secondary inline-flex h-9 items-center justify-center gap-2 rounded-md px-3 text-sm"
+              :disabled="!keyword && !statusFilter"
+              @click="resetFilters"
+            >
+              <RotateCcw class="h-4 w-4" />
+              重置
+            </button>
             <button
               v-if="canManageActivities"
               type="button"
               class="btn-primary inline-flex h-9 shrink-0 items-center gap-2 rounded-md px-3 text-sm"
               @click="openEditor()"
             >
-              <Plus class="h-4 w-4" />提交宣传需求
+              <Plus class="h-4 w-4" />提交需求
             </button>
           </div>
         </div>
+        <div class="mt-2 flex items-center justify-between gap-3 px-1">
+          <p class="app-text-muted text-xs">
+            显示 {{ filteredActivities.length }} / {{ store.visibleActivities.length }} 条需求
+          </p>
+          <p class="app-text-soft hidden text-xs sm:block">
+            需求受理后进入任务编排
+          </p>
+        </div>
       </div>
 
-      <div class="hidden overflow-x-auto md:block">
+      <div class="hidden flex-1 overflow-auto md:block">
         <table class="app-table min-w-[980px] text-sm">
           <thead>
             <tr>
@@ -238,7 +253,7 @@ async function saveActivity() {
               <td>{{ activity.organization }}</td>
               <td>{{ activity.ownerName }}</td>
               <td class="whitespace-nowrap">
-                {{ dateOnly(activity.plannedPublishTime) }}
+                {{ dateOnly(activity.publishDate) }}
               </td>
               <td><StatusChip :label="displayStatus(activity.status)" /></td>
               <td
@@ -283,7 +298,7 @@ async function saveActivity() {
               <dt class="app-text-soft">
                 期望发布
               </dt><dd class="mt-0.5">
-                {{ dateOnly(activity.plannedPublishTime) }}
+                {{ dateOnly(activity.publishDate) }}
               </dd>
             </div>
             <div>
@@ -313,6 +328,9 @@ async function saveActivity() {
       >
         没有匹配的宣传需求。
       </div>
+      <p class="app-text-muted mt-auto border-t border-[color:var(--border-soft)] px-4 py-2.5 text-xs leading-5">
+        说明：此处登记宣传时间、牵头部门和办理要求；受理后在任务列表继续分配、审核与归档。
+      </p>
     </section>
 
     <div
@@ -360,24 +378,34 @@ async function saveActivity() {
           ><span
             class="app-text-soft block text-[11px]"
           >主席和部长只能编排本组织承接的需求</span></label>
-          <label class="space-y-1.5"><span class="text-xs font-medium">宣传形式 / 渠道 *</span><input
-            v-model="form.columnName"
-            class="app-input h-10 w-full px-3 text-sm"
-            placeholder="例如：新闻稿、推文、摄影或视频"
-          ></label>
-          <label class="space-y-1.5"><span class="text-xs font-medium">期望发布日期 *</span><input
-            v-model="form.plannedPublishTime"
+          <fieldset class="space-y-1.5 sm:col-span-2">
+            <legend class="text-xs font-medium">
+              宣传形式 / 渠道 *
+            </legend>
+            <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <label
+                v-for="channel in channelOptions"
+                :key="channel"
+                class="flex h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm transition"
+                :class="selectedChannels().includes(channel)
+                  ? 'border-[color:var(--accent)] bg-[color:var(--accent-soft)] text-[color:var(--accent)]'
+                  : 'border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] text-[color:var(--text-secondary)]'"
+              >
+                <input
+                  type="checkbox"
+                  :checked="selectedChannels().includes(channel)"
+                  class="size-4 accent-[color:var(--accent)]"
+                  @change="toggleChannel(channel)"
+                >
+                <span>{{ channel }}</span>
+              </label>
+            </div>
+          </fieldset>
+          <label class="space-y-1.5"><span class="text-xs font-medium">发布日期 *</span><input
+            v-model="form.publishDate"
             type="date"
             class="app-input h-10 w-full px-3 text-sm"
-          ></label>
-          <label
-            v-if="isMinister"
-            class="space-y-1.5"
-          ><span class="text-xs font-medium">实际发布日期</span><input
-            v-model="form.actualPublishTime"
-            type="date"
-            class="app-input h-10 w-full px-3 text-sm"
-          ><span class="app-text-soft block text-[11px]">仅在关联任务全部完成后维护</span></label>
+          ><span class="app-text-soft block text-[11px]">发布前为预计日期；任务完结后由整理归档角色改为实际发布日期</span></label>
           <label
             v-if="isMinister"
             class="space-y-1.5"
@@ -451,24 +479,5 @@ async function saveActivity() {
         </footer>
       </form>
     </div>
-
-    <section class="app-panel grid overflow-hidden md:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
-      <div class="border-b border-[color:var(--border-soft)] px-4 py-4 md:border-r md:border-b-0 sm:px-5">
-        <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
-          需求受理与交接
-        </h2>
-        <p class="app-text-muted mt-2 text-sm leading-6">
-          本页只记录宣传目标、交付形式和期望日期。主席或部长完成信息核对后，将需求标记为“已受理”，再交给“任务编排”进行拆分。
-        </p>
-      </div>
-      <div class="bg-[color:var(--surface-secondary)] px-4 py-4 sm:px-5">
-        <p class="text-sm font-medium text-[color:var(--text-primary)]">
-          交接后去哪里看？
-        </p>
-        <p class="app-text-muted mt-2 text-sm leading-6">
-          工作组子任务、执行阶段和发布进度统一在“宣传日历”展示，此处不再重复任务工作流。
-        </p>
-      </div>
-    </section>
   </div>
 </template>
