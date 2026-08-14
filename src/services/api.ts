@@ -3,6 +3,7 @@ import type {
   ActivityInput,
   ApiEnvelope,
   BootstrapPayload,
+  CalendarEntry,
   LoginResponse,
   MenuPermissionCode,
   Notification,
@@ -281,8 +282,43 @@ export function updateActivityApi(activityId: number, input: ActivityInput, oper
   })
 }
 
+export interface CreateCalendarPlanInput {
+  activityId: number
+  publishDate: string
+  taskName: string
+  description: string
+  taskType: string
+  groupName: string
+}
+
+export function createCalendarPlanApi(input: CreateCalendarPlanInput, operatorId: number) {
+  return request<{ calendarEntry: CalendarEntry; activityId: number }>('/api/calendar/plans', {
+    method: 'POST',
+    body: JSON.stringify({ ...input, operatorId }),
+  })
+}
+
+export function createCalendarPlanBatchApi(input: CreateCalendarPlanInput, groupNames: string[], operatorId: number) {
+  return request<{ calendarEntry: CalendarEntry; activityId: number }[]>('/api/calendar/plans/batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...input,
+      groupName: '',
+      groupSpec: groupNames.join('|'),
+      operatorId,
+    }),
+  })
+}
+
+export function spawnTaskFromCalendarApi(entryId: number, operatorId: number) {
+  return request<Task>(`/api/calendar/${entryId}/spawn`, {
+    method: 'POST',
+    body: JSON.stringify({ operatorId }),
+  })
+}
+
 export function updateCalendarPublishDateApi(entryId: number, publishDate: string, operatorId: number) {
-  return request<import('@/types/domain').CalendarEntry>(`/api/calendar/${entryId}`, {
+  return request<CalendarEntry>(`/api/calendar/${entryId}`, {
     method: 'PATCH',
     body: JSON.stringify({ publishDate, operatorId }),
   })

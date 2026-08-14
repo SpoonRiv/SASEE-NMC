@@ -411,13 +411,6 @@ async function reopenTask() {
             </div>
             <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
               <StatusChip :label="task.status" />
-              <span
-                v-if="task.status !== '已完成'"
-                class="rounded px-1.5 py-0.5 text-[11px]"
-                :class="store.isTaskActionable(task)
-                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/35 dark:text-blue-200'
-                  : 'bg-[color:var(--surface-tertiary)] text-[color:var(--text-secondary)]'"
-              >{{ store.isTaskActionable(task) ? '待我处理' : '等待其他环节' }}</span>
               <span class="app-text-soft ml-auto">截止 {{ task.deadline.slice(0, 10) }}</span>
             </div>
           </button>

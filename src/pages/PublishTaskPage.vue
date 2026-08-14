@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { CalendarCheck2, CheckCircle2, RotateCcw, Save } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { useAppStore } from '@/stores/app'
-import type { Task, TaskParticipant, User } from '@/types/domain'
+import type { CreateCalendarPlanInput } from '@/services/api'
 
 const store = useAppStore()
+const route = useRoute()
 const submitting = ref(false)
 const submitError = ref('')
 const completedMessage = ref('')
-const participants = ref<TaskParticipant[]>([])
 const selectedGroupNames = ref<string[]>([])
 
 const taskTypeOptions = ['新闻稿', '推文', '摄影', '视频', '设计', '采访', '资料整理']
@@ -20,53 +21,31 @@ const form = reactive({
   taskName: '',
   description: '',
   taskType: '',
-  groupName: '',
-  reviewerName: '',
-  deadline: '',
-  priority: '中' as Task['priority'],
-  performanceWeight: 1,
 })
 
 const isMinister = computed(() => store.currentUser?.role === 'MINISTER')
-const acceptedActivities = computed(() => store.visibleActivities.filter((activity) =>
-  ['已受理', '已转任务', '推进中'].includes(activity.status),
+const acceptedActivities = computed(() => store.activities.filter((activity) =>
+  ['已受理', '待处理', '待补充'].includes(activity.status),
 ))
+const prefilledActivityId = computed(() => {
+  const raw = route.query.activityId
+  const id = typeof raw === 'string' ? Number.parseInt(raw, 10) : null
+  return id && !Number.isNaN(id) ? id : null
+})
+const isPrefilled = computed(() => prefilledActivityId.value !== null)
+const selectedActivity = computed(() =>
+  form.activityId !== null ? store.activities.find((item) => item.id === form.activityId) : undefined,
+)
 const isMultiGroupDraft = computed(() => selectedGroupNames.value.length > 1)
-const canAssignParticipants = computed(() => isMinister.value && store.roleCapabilities.canAssignMember && !isMultiGroupDraft.value)
 const actionLabel = computed(() => isMultiGroupDraft.value
-  ? `下发 ${selectedGroupNames.value.length} 个任务`
-  : '下发任务')
-const executionHint = computed(() => isMultiGroupDraft.value
-  ? '系统会按工作组拆成独立任务，下发后可在任务中心分别安排参与人和分工。'
-  : '下发后任务将进入宣传日历和任务中心，对应的宣传需求会自动标记为"已转任务"。')
-const participantIds = computed(() => new Set(participants.value.map((item) => item.userId)))
-const primaryParticipant = computed(() => participants.value.find((item) => item.isPrimary) ?? null)
+  ? `制定 ${selectedGroupNames.value.length} 条计划`
+  : '制定计划')
+const planHint = computed(() => isMultiGroupDraft.value
+  ? '选择多个工作组时，系统会按组创建独立的宣传日历条目；后续可在任务中心将这些计划生成执行任务。'
+  : '制定后条目会进入宣传日历，原宣传需求将标记为"已转任务"；后续可在任务中心生成执行任务。')
 const availableGroups = computed(() => store.workGroups.filter((group) =>
   group.organization === store.currentUser?.organization,
 ))
-const reviewerOptions = computed(() => {
-  const names = [
-    store.currentUser?.name,
-    ...availableGroups.value.flatMap((group) => [group.leaderName, ...group.managerNames]),
-  ].filter((name): name is string => Boolean(name && name !== '待补充'))
-  return [...new Set(names)]
-})
-const assignableUsers = computed(() => {
-  const selectedGroup = selectedGroupNames.value.length === 1 ? selectedGroupNames.value[0] : ''
-  return store.assignableUsers.filter((user) =>
-    user.organization === store.currentUser?.organization &&
-    (!selectedGroup || store.getJoinedGroups(user).includes(selectedGroup)),
-  )
-})
-
-const hasValidParticipants = computed(() => {
-  if (!canAssignParticipants.value) return true
-  if (!participants.value.length) {
-    return true
-  }
-  return participants.value.filter((item) => item.isPrimary).length === 1 &&
-    participants.value.every((item) => item.division.trim()) && Boolean(form.groupName)
-})
 
 const canSubmit = computed(() => Boolean(
   form.publishDate &&
@@ -74,45 +53,40 @@ const canSubmit = computed(() => Boolean(
   form.taskName.trim() &&
   form.description.trim() &&
   form.taskType &&
-    form.deadline &&
-    form.performanceWeight >= 0.1 &&
-    form.performanceWeight <= 10 &&
-  hasValidParticipants.value &&
-    isMinister.value,
+  selectedGroupNames.value.length > 0 &&
+  isMinister.value,
 ))
 
-watch(selectedGroupNames, (groupNames) => {
-  form.groupName = groupNames.length === 1 ? groupNames[0] ?? '' : ''
-  participants.value = []
-  const group = groupNames.length === 1
-    ? store.workGroups.find((item) => item.name === groupNames[0])
-    : null
-  form.reviewerName = group?.leaderName || store.currentUser?.name || ''
-}, { deep: true })
-
-function toggleParticipant(user: User) {
-  const index = participants.value.findIndex((item) => item.userId === user.id)
-  if (index >= 0) {
-    const wasPrimary = participants.value[index]?.isPrimary
-    participants.value.splice(index, 1)
-    if (wasPrimary && participants.value[0]) {
-      participants.value[0].isPrimary = true
+watch(() => form.activityId, (activityId) => {
+  const activity = store.activities.find((item) => item.id === activityId)
+  if (activity) {
+    if (!form.taskName.trim()) {
+      form.taskName = activity.title
     }
-    return
+    if (!form.description.trim()) {
+      form.description = activity.summary
+    }
+    if (!form.publishDate) {
+      form.publishDate = activity.publishDate.slice(0, 10)
+    }
   }
-  participants.value.push({
-    userId: user.id,
-    userName: user.name,
-    division: '',
-    isPrimary: participants.value.length === 0,
-  })
+})
+
+function applyPrefill() {
+  const activityId = prefilledActivityId.value
+  if (!activityId || form.activityId !== null) return
+  const activity = store.activities.find((item) => item.id === activityId)
+  if (activity && ['待处理', '已受理', '待补充'].includes(activity.status)) {
+    form.activityId = activityId
+    form.taskName = activity.title
+    form.description = activity.summary
+    form.publishDate = activity.publishDate.slice(0, 10)
+  }
 }
 
-function setPrimary(userId: number) {
-  participants.value.forEach((participant) => {
-    participant.isPrimary = participant.userId === userId
-  })
-}
+onMounted(applyPrefill)
+watch(() => store.activities.length, applyPrefill)
+watch(prefilledActivityId, applyPrefill)
 
 function resetForm() {
   form.publishDate = ''
@@ -120,13 +94,7 @@ function resetForm() {
   form.taskName = ''
   form.description = ''
   form.taskType = ''
-  form.groupName = ''
   selectedGroupNames.value = []
-  form.reviewerName = store.currentUser?.name ?? ''
-  form.deadline = ''
-  form.priority = '中'
-  form.performanceWeight = 1
-  participants.value = []
   submitError.value = ''
   completedMessage.value = ''
 }
@@ -135,66 +103,51 @@ async function submitForm() {
   submitError.value = ''
   completedMessage.value = ''
   if (!canSubmit.value || form.activityId === null) {
-    submitError.value = '请至少填写宣传需求、任务内容、时间和基本说明；已选参与人必须补充分工。'
-    return
-  }
-  if (form.deadline.slice(0, 10) > form.publishDate) {
-    submitError.value = '任务截止时间不能晚于预计发布时间。'
+    submitError.value = '请填写预计发布时间、关联宣传需求、计划名称、说明、任务类型，并至少选择一个工作组。'
     return
   }
 
   submitting.value = true
-  const taskName = form.taskName.trim()
+  const planName = form.taskName.trim()
+  const input: CreateCalendarPlanInput = {
+    publishDate: form.publishDate,
+    activityId: form.activityId,
+    taskName: planName,
+    description: form.description.trim(),
+    taskType: form.taskType,
+    groupName: selectedGroupNames.value[0] ?? '',
+  }
   try {
-    const draftInput = {
-      publishDate: form.publishDate,
-      activityId: form.activityId,
-      taskName,
-      description: form.description.trim(),
-      taskType: form.taskType,
-      groupName: form.groupName,
-      assigneeName: primaryParticipant.value?.userName ?? '',
-      reviewerName: form.reviewerName || store.currentUser?.name || '',
-      deadline: form.deadline.replace('T', ' '),
-      priority: form.priority,
-      performanceWeight: form.performanceWeight,
-      participants: participants.value.map((item) => ({ ...item, division: item.division.trim() })),
-    } as const
-    const drafts = isMultiGroupDraft.value
-      ? await store.createDraftBatch({ ...draftInput, groupName: '', participants: [] }, selectedGroupNames.value)
-      : [await store.createDraft(draftInput)]
-    for (const draft of drafts) {
-      await store.publishDraft(draft.id)
+    if (isMultiGroupDraft.value) {
+      await store.createCalendarPlanBatch(input, selectedGroupNames.value)
+    } else {
+      await store.createCalendarPlan(input)
     }
     resetForm()
-    completedMessage.value = drafts.length > 1
-      ? `任务“${taskName}”已按 ${drafts.length} 个工作组拆分下发，并同步宣传日历。`
-      : `任务“${taskName}”已下发，并同步宣传日历。`
+    completedMessage.value = isMultiGroupDraft.value
+      ? `计划“${planName}”已按 ${selectedGroupNames.value.length} 个工作组制定完成，并同步到宣传日历。`
+      : `计划“${planName}”已制定完成，并同步到宣传日历。`
   } catch (error) {
-    submitError.value = error instanceof Error ? error.message : '任务下发失败，请检查当前需求的下发结果。'
+    submitError.value = error instanceof Error ? error.message : '计划制定失败，请检查网络或当前需求状态。'
   } finally {
     submitting.value = false
   }
-}
-
-if (store.currentUser?.name) {
-  form.reviewerName = store.currentUser.name
 }
 </script>
 
 <template>
   <div class="space-y-3">
-    <PageHeader title="任务编排" />
+    <PageHeader title="制定计划" />
 
     <section
       v-if="!isMinister"
       class="app-panel rounded-xl px-5 py-14 text-center"
     >
       <h2 class="text-base font-semibold text-[color:var(--text-primary)]">
-        任务编排由主席或部长负责
+        制定计划由主席或部长负责
       </h2>
       <p class="app-text-muted mt-2 text-sm">
-        辅导员提交宣传需求，主席部长在此细化并下发任务。任务下发后会自动同步到宣传日历和任务中心。
+        辅导员提交宣传需求，主席部长在此把需求细化成宣传日历条目。之后可在任务中心将计划生成执行任务。
       </p>
     </section>
 
@@ -218,17 +171,17 @@ if (store.currentUser?.name) {
         <div class="mb-4 flex flex-col items-start justify-between gap-3 sm:flex-row">
           <div>
             <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
-              基本信息
+              计划信息
             </h2>
             <p class="app-text-muted mt-1 text-xs">
-              从待处理或已受理的宣传需求出发，细化任务内容、明确工作组和交付时间。
+              从待处理的宣传需求出发，确定发布时间、任务类型和负责工作组。
             </p>
           </div>
           <span class="app-tag inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium">
-            <CalendarCheck2 class="h-4 w-4" />任务下发
+            <CalendarCheck2 class="h-4 w-4" />宣传计划
           </span>
         </div>
-        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div class="grid gap-4 md:grid-cols-2">
           <label class="space-y-1.5">
             <span class="text-xs font-medium">预计发布时间 <span class="text-red-500">*</span></span>
             <input
@@ -241,6 +194,7 @@ if (store.currentUser?.name) {
           <label class="space-y-1.5">
             <span class="text-xs font-medium">关联宣传需求 <span class="text-red-500">*</span></span>
             <select
+              v-if="!isPrefilled"
               v-model.number="form.activityId"
               class="app-input h-10 w-full rounded-lg px-3 text-sm"
               required
@@ -248,16 +202,36 @@ if (store.currentUser?.name) {
               <option
                 :value="null"
                 disabled
-              >请选择已受理的宣传需求</option>
+              >请选择待处理的宣传需求</option>
               <option
                 v-for="activity in acceptedActivities"
                 :key="activity.id"
                 :value="activity.id"
-              >{{ activity.title }} · {{ activity.ownerName }}</option>
+              >{{ activity.title }}</option>
             </select>
+            <div
+              v-else-if="selectedActivity"
+              class="rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-3"
+            >
+              <p class="text-sm font-medium text-[color:var(--text-primary)]">
+                {{ selectedActivity.title }}
+              </p>
+              <p class="app-text-muted mt-1 line-clamp-2 text-xs">
+                {{ selectedActivity.summary }}
+              </p>
+              <p class="app-text-soft mt-2 text-[11px]">
+                期望发布：{{ selectedActivity.publishDate.slice(0, 10) }} · 宣传形式：{{ selectedActivity.columnName }}
+              </p>
+            </div>
+            <p
+              v-if="isPrefilled"
+              class="app-text-soft text-[11px]"
+            >
+              已从宣传需求带入，如需更换请返回需求列表重新选择。
+            </p>
           </label>
           <label class="space-y-1.5 md:col-span-2">
-            <span class="text-xs font-medium">任务名称 <span class="text-red-500">*</span></span>
+            <span class="text-xs font-medium">计划名称 <span class="text-red-500">*</span></span>
             <input
               v-model="form.taskName"
               class="app-input h-10 w-full rounded-lg px-3 text-sm"
@@ -265,16 +239,6 @@ if (store.currentUser?.name) {
               placeholder="例如：学院品牌活动新闻稿统稿"
               required
             >
-          </label>
-          <label class="space-y-1.5 md:col-span-2 xl:col-span-4">
-            <span class="text-xs font-medium">任务内容 / 说明 <span class="text-red-500">*</span></span>
-            <textarea
-              v-model="form.description"
-              class="app-input min-h-24 w-full resize-y rounded-lg px-3 py-2.5 text-sm"
-              maxlength="1000"
-              placeholder="写清交付要求、素材范围和注意事项"
-              required
-            />
           </label>
           <label class="space-y-1.5">
             <span class="text-xs font-medium">任务类型 <span class="text-red-500">*</span></span>
@@ -294,36 +258,15 @@ if (store.currentUser?.name) {
               >{{ option }}</option>
             </select>
           </label>
-          <label class="space-y-1.5">
-            <span class="text-xs font-medium">优先级 <span class="text-red-500">*</span></span>
-            <select
-              v-model="form.priority"
-              class="app-input h-10 w-full rounded-lg px-3 text-sm"
-            >
-              <option value="高">高</option><option value="中">中</option><option value="低">低</option>
-            </select>
-          </label>
-          <label class="space-y-1.5">
-            <span class="text-xs font-medium">任务截止时间 <span class="text-red-500">*</span></span>
-            <input
-              v-model="form.deadline"
-              type="datetime-local"
-              class="app-input h-10 w-full rounded-lg px-3 text-sm"
+          <label class="space-y-1.5 md:col-span-2">
+            <span class="text-xs font-medium">计划说明 <span class="text-red-500">*</span></span>
+            <textarea
+              v-model="form.description"
+              class="app-input min-h-24 w-full resize-y rounded-lg px-3 py-2.5 text-sm"
+              maxlength="1000"
+              placeholder="写清交付要求、素材范围和注意事项"
               required
-            >
-          </label>
-          <label class="space-y-1.5">
-            <span class="text-xs font-medium">绩效权重 <span class="text-red-500">*</span></span>
-            <input
-              v-model.number="form.performanceWeight"
-              type="number"
-              min="0.1"
-              max="10"
-              step="0.1"
-              class="app-input h-10 w-full rounded-lg px-3 text-sm"
-              required
-            >
-            <span class="app-text-soft block text-[11px]">有效工作积分 × 权重，范围 0.1–10</span>
+            />
           </label>
         </div>
       </section>
@@ -331,122 +274,38 @@ if (store.currentUser?.name) {
       <section class="border-b border-[color:var(--border-soft)] p-4 sm:p-5">
         <div class="mb-4">
           <h2 class="text-sm font-semibold text-[color:var(--text-primary)]">
-            执行安排
+            工作组
           </h2>
           <p class="app-text-muted mt-1 text-xs">
-            {{ executionHint }}
+            {{ planHint }}
           </p>
         </div>
-        <div class="grid gap-4 md:grid-cols-2">
-          <fieldset class="space-y-2 md:col-span-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <legend class="text-xs font-medium">
-                工作组（可多选）
-              </legend>
-              <span class="app-tag rounded-md px-2 py-1 text-xs">已选 {{ selectedGroupNames.length }} 个</span>
-            </div>
-            <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <label
-                v-for="group in availableGroups"
-                :key="group.id"
-                class="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-3 py-2 text-sm"
-              >
-                <input
-                  v-model="selectedGroupNames"
-                  type="checkbox"
-                  :value="group.name"
-                  class="size-4 accent-[color:var(--accent)]"
-                >
-                <span class="min-w-0">
-                  <strong class="block truncate font-medium">{{ group.name }}</strong>
-                  <span class="app-text-soft block truncate text-[11px]">{{ group.organization }}</span>
-                </span>
-              </label>
-            </div>
-            <p class="app-text-soft text-[11px]">
-              选择多个工作组时，系统会按组创建独立子任务；每个组之后分别分配人员、推进进度和完成归档。
-            </p>
-          </fieldset>
-          <label
-            v-if="canAssignParticipants"
-            class="space-y-1.5"
-          >
-            <span class="text-xs font-medium">任务负责人</span>
-            <select
-              v-model="form.reviewerName"
-              class="app-input h-10 w-full rounded-lg px-3 text-sm"
-            >
-              <option value="">请选择负责人</option>
-              <option
-                v-for="name in reviewerOptions"
-                :key="name"
-                :value="name"
-              >{{ name }}</option>
-            </select>
-          </label>
-        </div>
-
-        <div
-          v-if="canAssignParticipants"
-          class="mt-5"
-        >
+        <fieldset class="space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-medium text-[color:var(--text-primary)]">
-              参与人、主要负责人和分工
-            </h3>
-            <span class="app-tag rounded-md px-2 py-1 text-xs">已选 {{ participants.length }} 人</span>
+            <legend class="text-xs font-medium">
+              负责工作组（可多选） <span class="text-red-500">*</span>
+            </legend>
+            <span class="app-tag rounded-md px-2 py-1 text-xs">已选 {{ selectedGroupNames.length }} 个</span>
           </div>
-          <div class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            <button
-              v-for="member in assignableUsers"
-              :key="member.id"
-              type="button"
-              class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left text-sm"
-              :class="participantIds.has(member.id) ? 'border-blue-400 bg-blue-50 dark:bg-blue-950/25' : 'border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)]'"
-              @click="toggleParticipant(member)"
+          <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <label
+              v-for="group in availableGroups"
+              :key="group.id"
+              class="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-3 py-2 text-sm"
             >
-              <span class="min-w-0"><strong class="block truncate font-medium">{{ member.name }}</strong><span class="app-text-muted block truncate text-xs">{{ member.postName }}</span></span>
-              <span class="shrink-0 text-xs text-[color:var(--accent)]">{{ participantIds.has(member.id) ? '已选择' : '选择' }}</span>
-            </button>
-          </div>
-          <div
-            v-if="participants.length"
-            class="mt-3 grid gap-2"
-          >
-            <article
-              v-for="participant in participants"
-              :key="participant.userId"
-              class="grid gap-2 rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] p-3 sm:grid-cols-[150px_minmax(0,1fr)] sm:items-center"
-            >
-              <label class="flex items-center gap-2 text-sm font-medium">
-                <input
-                  :checked="participant.isPrimary"
-                  type="radio"
-                  name="primary-participant"
-                  class="size-4 accent-[color:var(--accent)]"
-                  @change="setPrimary(participant.userId)"
-                >
-                {{ participant.userName }}
-                <span
-                  v-if="participant.isPrimary"
-                  class="app-tag rounded px-1.5 py-0.5 text-[10px]"
-                >主要</span>
-              </label>
               <input
-                v-model="participant.division"
-                class="app-input h-9 min-w-0 px-3 text-sm"
-                maxlength="120"
-                placeholder="填写该成员的具体分工"
+                v-model="selectedGroupNames"
+                type="checkbox"
+                :value="group.name"
+                class="size-4 accent-[color:var(--accent)]"
               >
-            </article>
+              <span class="min-w-0">
+                <strong class="block truncate font-medium">{{ group.name }}</strong>
+                <span class="app-text-soft block truncate text-[11px]">{{ group.organization }}</span>
+              </span>
+            </label>
           </div>
-        </div>
-        <p
-          v-else-if="isMultiGroupDraft"
-          class="app-text-muted mt-4 rounded-lg bg-[color:var(--surface-secondary)] px-3 py-2.5 text-xs"
-        >
-          多工作组内容会拆成 {{ selectedGroupNames.length }} 条独立任务，下发后请前往任务中心，按工作组分别指定参与人、主要负责人和具体分工。
-        </p>
+        </fieldset>
       </section>
 
       <div class="flex flex-col-reverse items-stretch justify-between gap-3 bg-[color:var(--surface-secondary)] px-4 py-3 sm:flex-row sm:items-center sm:px-5">
@@ -478,7 +337,7 @@ if (store.currentUser?.name) {
             :disabled="submitting || !canSubmit"
           >
             <Save class="h-4 w-4" />
-            {{ submitting ? '下发中…' : actionLabel }}
+            {{ submitting ? '保存中…' : actionLabel }}
           </button>
         </div>
       </div>

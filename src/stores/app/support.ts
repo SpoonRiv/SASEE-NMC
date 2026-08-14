@@ -34,7 +34,7 @@ export const MENU_PERMISSION_OPTIONS: Array<{
   { code: 'ORGANIZATION', label: '组织成员', description: '查看成员信息与身份菜单权限' },
   { code: 'ACTIVITIES', label: '宣传需求', description: '提交、受理与跟踪宣传需求' },
   { code: 'CALENDAR', label: '宣传日历', description: '预览全员共享的宣传排期' },
-  { code: 'PUBLISH_TASK', label: '任务编排', description: '主席部长拆解需求并发布到宣传日历' },
+  { code: 'PUBLISH_TASK', label: '制定计划', description: '主席部长把宣传需求细化成宣传日历条目' },
   { code: 'TASKS', label: '任务中心', description: '查看和推进任务执行流程' },
   { code: 'WORKHOURS', label: '工作积分', description: '查看、填报或审核任务工作积分' },
   { code: 'REPORTS', label: '统计报表', description: '查看任务与工作量统计' },

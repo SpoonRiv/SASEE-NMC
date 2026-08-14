@@ -70,6 +70,8 @@ export interface Activity {
   status: string
   publishDate: string
   ownerName: string
+  ownerUserId?: number
+  createdById?: number
   summary: string
 }
 
@@ -107,6 +109,8 @@ export interface Task {
 
 export interface CalendarEntry {
   id: number
+  taskId?: number | null
+  activityId: number
   publishDate: string
   activityTitle: string
   taskName: string
@@ -114,6 +118,7 @@ export interface CalendarEntry {
   ownerName: string
   assigneeName: string
   status: TaskStatus
+  planStatus: '计划中' | '已执行'
   publishedBy: string
   publishedByRole: UserRole
   updatedBy: string

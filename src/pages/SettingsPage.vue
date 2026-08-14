@@ -269,9 +269,6 @@ watch(
             同一身份的所有成员共享可见菜单；勾选后即时保存。
           </p>
         </div>
-        <p class="app-text-soft text-xs">
-          灰色勾选为系统必选；组织成员、宣传日历与流程配置全员固定。
-        </p>
       </header>
 
       <div class="hidden overflow-x-auto xl:block">

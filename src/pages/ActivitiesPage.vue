@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { Pencil, Plus, RotateCcw, Search, X } from '@lucide/vue'
+import { Pencil, Plus, RotateCcw, Search, Send, X } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import { useAppStore } from '@/stores/app'
 import type { Activity } from '@/types/domain'
+import { useRouter } from 'vue-router'
 
 const store = useAppStore()
+const router = useRouter()
 const keyword = ref('')
 const statusFilter = ref('')
 const showEditor = ref(false)
@@ -31,9 +33,7 @@ const receivingOrganization = computed(() =>
     ?? store.currentUser?.organization
     ?? '本科学生会',
 )
-const ownerOptions = computed(() => store.users.filter((user) =>
-  user.role === 'COUNSELOR' || (user.role === 'MINISTER' && user.organization === form.organization),
-))
+const ownerOptions = computed(() => store.users.filter((user) => user.role === 'COUNSELOR'))
 
 const requestStatuses = ['待处理', '待补充', '已受理', '已转任务', '已完成'] as const
 const channelOptions = ['推送', '新闻', '视频', '平面'] as const
@@ -45,7 +45,6 @@ const filteredActivities = computed(() => {
       !normalizedKeyword ||
       [
         activity.title,
-        activity.organization,
         activity.columnName,
         activity.ownerName,
         activity.summary,
@@ -74,9 +73,15 @@ function displayStatus(status: string) {
 }
 
 function canEditRequest(activity: Activity) {
-  if (!canManageActivities.value) return false
-  if (isMinister.value) return true
-  return isCounselor.value && activity.ownerName === store.currentUser?.name
+  return isCounselor.value && activity.createdById === store.currentUser?.id
+}
+
+function canPlanActivity(activity: Activity) {
+  return isMinister.value && ['待处理', '已受理', '待补充'].includes(activity.status)
+}
+
+function goPlan(activity: Activity) {
+  router.push({ name: 'plan', query: { activityId: String(activity.id) } })
 }
 
 function resetFilters() {
@@ -109,7 +114,10 @@ function openEditor(activity?: Activity) {
   form.columnName = activity?.columnName ?? ''
   form.status = activity ? displayStatus(activity.status) : '待处理'
   form.publishDate = dateOnly(activity?.publishDate)
-  form.ownerName = activity?.ownerName ?? store.currentUser?.name ?? ''
+  const owner = activity?.ownerUserId
+    ? store.users.find((user) => user.id === activity.ownerUserId)
+    : undefined
+  form.ownerName = owner?.name ?? store.currentUser?.name ?? ''
   form.summary = activity?.summary ?? ''
   formError.value = ''
   showEditor.value = true
@@ -203,7 +211,7 @@ async function saveActivity() {
             显示 {{ filteredActivities.length }} / {{ store.visibleActivities.length }} 条需求
           </p>
           <p class="app-text-soft hidden text-xs sm:block">
-            需求受理后进入任务编排
+            辅导员提交需求，主席部长制定宣传计划
           </p>
         </div>
       </div>
@@ -215,9 +223,6 @@ async function saveActivity() {
               <th>需求主题</th>
               <th class="w-[150px]">
                 宣传形式
-              </th>
-              <th class="w-[130px]">
-                承接组织
               </th>
               <th class="w-[100px]">
                 需求方
@@ -250,8 +255,7 @@ async function saveActivity() {
                 </p>
               </td>
               <td>{{ activity.columnName }}</td>
-              <td>{{ activity.organization }}</td>
-              <td>{{ activity.ownerName }}</td>
+              <td>新闻媒体中心</td>
               <td class="whitespace-nowrap">
                 {{ dateOnly(activity.publishDate) }}
               </td>
@@ -260,16 +264,28 @@ async function saveActivity() {
                 v-if="canManageActivities"
                 class="text-center"
               >
-                <button
-                  v-if="canEditRequest(activity)"
-                  type="button"
-                  class="btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-md"
-                  title="编辑宣传需求"
-                  :aria-label="`编辑宣传需求：${activity.title}`"
-                  @click="openEditor(activity)"
-                >
-                  <Pencil class="h-4 w-4" />
-                </button>
+                <div class="inline-flex items-center gap-1">
+                  <button
+                    v-if="canPlanActivity(activity)"
+                    type="button"
+                    class="btn-primary inline-flex h-8 w-8 items-center justify-center rounded-md"
+                    title="制定计划"
+                    :aria-label="`制定计划：${activity.title}`"
+                    @click="goPlan(activity)"
+                  >
+                    <Send class="h-4 w-4" />
+                  </button>
+                  <button
+                    v-if="canEditRequest(activity)"
+                    type="button"
+                    class="btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-md"
+                    title="编辑宣传需求"
+                    :aria-label="`编辑宣传需求：${activity.title}`"
+                    @click="openEditor(activity)"
+                  >
+                    <Pencil class="h-4 w-4" />
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -305,20 +321,30 @@ async function saveActivity() {
               <dt class="app-text-soft">
                 需求方
               </dt><dd class="mt-0.5">
-                {{ activity.ownerName }}
+                新闻媒体中心
               </dd>
             </div>
           </dl>
-          <button
-            v-if="canEditRequest(activity)"
-            type="button"
-            class="btn-secondary mt-3 ml-auto flex h-9 w-9 items-center justify-center rounded-md"
-            title="编辑宣传需求"
-            :aria-label="`编辑宣传需求：${activity.title}`"
-            @click="openEditor(activity)"
-          >
-            <Pencil class="h-4 w-4" />
-          </button>
+          <div class="mt-3 ml-auto flex gap-2">
+            <button
+              v-if="canPlanActivity(activity)"
+              type="button"
+              class="btn-primary inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-sm"
+              @click="goPlan(activity)"
+            >
+              <Send class="h-4 w-4" />制定计划
+            </button>
+            <button
+              v-if="canEditRequest(activity)"
+              type="button"
+              class="btn-secondary inline-flex h-9 w-9 items-center justify-center rounded-md"
+              title="编辑宣传需求"
+              :aria-label="`编辑宣传需求：${activity.title}`"
+              @click="openEditor(activity)"
+            >
+              <Pencil class="h-4 w-4" />
+            </button>
+          </div>
         </article>
       </div>
 
@@ -329,7 +355,7 @@ async function saveActivity() {
         没有匹配的宣传需求。
       </div>
       <p class="app-text-muted mt-auto border-t border-[color:var(--border-soft)] px-4 py-2.5 text-xs leading-5">
-        说明：此处登记宣传时间、牵头部门和办理要求；受理后在任务列表继续分配、审核与归档。
+        说明：辅导员提交宣传需求，主席部长据此制定宣传计划；计划制定后需求将自动从列表移除。
       </p>
     </section>
 
@@ -368,16 +394,6 @@ async function saveActivity() {
             maxlength="100"
             placeholder="例如：学院品牌活动专题宣传"
           ></label>
-          <label
-            v-if="isMinister"
-            class="space-y-1.5"
-          ><span class="text-xs font-medium">承接组织 *</span><input
-            v-model="form.organization"
-            class="app-input h-10 w-full px-3 text-sm"
-            readonly
-          ><span
-            class="app-text-soft block text-[11px]"
-          >主席和部长只能编排本组织承接的需求</span></label>
           <fieldset class="space-y-1.5 sm:col-span-2">
             <legend class="text-xs font-medium">
               宣传形式 / 渠道 *
@@ -422,10 +438,12 @@ async function saveActivity() {
           >{{ owner.name }} · {{ owner.postName }}</option></select></label>
           <div
             v-else
-            class="grid gap-3 rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-3 py-2.5 text-xs sm:col-span-2 sm:grid-cols-2"
+            class="space-y-1.5"
           >
-            <p><span class="app-text-soft block">需求方</span><strong class="mt-1 block font-medium">{{ form.ownerName }}</strong></p>
-            <p><span class="app-text-soft block">承接组织</span><strong class="mt-1 block font-medium">{{ form.organization }}</strong></p>
+            <span class="text-xs font-medium">需求方</span>
+            <div class="flex h-10 items-center text-sm">
+              {{ form.ownerName }}
+            </div>
           </div>
           <label
             v-if="isMinister"

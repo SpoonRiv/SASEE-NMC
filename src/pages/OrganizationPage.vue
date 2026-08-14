@@ -499,27 +499,22 @@ onBeforeUnmount(() => {
               <li
                 v-for="user in organization.managementMembers"
                 :key="user.id"
-                class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_minmax(145px,auto)_minmax(165px,auto)] sm:gap-4"
+                class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_150px_165px] sm:gap-4"
               >
                 <div class="flex min-w-0 items-center gap-3">
                   <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">{{ user.name.slice(0, 1) }}</span>
-                  <div class="min-w-0">
-                    <p class="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
-                      {{ user.name }}
-                    </p>
-                    <p class="mt-0.5 text-xs text-[color:var(--text-tertiary)]">
-                      {{ identityText(user) }}
-                    </p>
-                  </div>
+                  <p class="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
+                    {{ user.name }}
+                  </p>
                 </div>
                 <p class="truncate text-sm text-[color:var(--text-secondary)]">
                   {{ user.postName }}
                 </p>
-                <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                  学号：{{ user.studentNo }}
+                <p class="font-mono text-sm tabular-nums text-[color:var(--text-tertiary)]">
+                  {{ user.studentNo }}
                 </p>
-                <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                  手机号：{{ user.phone }}
+                <p class="font-mono text-sm tabular-nums text-[color:var(--text-tertiary)]">
+                  {{ user.phone }}
                 </p>
               </li>
             </ul>
@@ -549,27 +544,22 @@ onBeforeUnmount(() => {
                 <li
                   v-for="user in group.members"
                   :key="user.id"
-                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_minmax(145px,auto)_minmax(165px,auto)] sm:gap-4"
+                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_150px_165px] sm:gap-4"
                 >
                   <div class="flex min-w-0 items-center gap-3">
                     <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">{{ user.name.slice(0, 1) }}</span>
-                    <div class="min-w-0">
-                      <p class="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
-                        {{ user.name }}
-                      </p>
-                      <p class="mt-0.5 text-xs text-[color:var(--text-tertiary)]">
-                        {{ identityText(user) }}
-                      </p>
-                    </div>
+                    <p class="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
+                      {{ user.name }}
+                    </p>
                   </div>
                   <p class="truncate text-sm text-[color:var(--text-secondary)]">
                     {{ user.postName }}
                   </p>
-                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    学号：{{ user.studentNo }}
+                  <p class="font-mono text-sm tabular-nums text-[color:var(--text-tertiary)]">
+                    {{ user.studentNo }}
                   </p>
-                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    手机号：{{ user.phone }}
+                  <p class="font-mono text-sm tabular-nums text-[color:var(--text-tertiary)]">
+                    {{ user.phone }}
                   </p>
                 </li>
               </ul>
@@ -598,12 +588,12 @@ onBeforeUnmount(() => {
                 <li
                   v-for="user in organization.ungroupedMembers"
                   :key="user.id"
-                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 text-sm last:border-0 sm:grid-cols-[minmax(160px,1fr)_minmax(150px,1fr)_minmax(145px,auto)_minmax(165px,auto)] sm:gap-4"
+                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 text-sm last:border-0 sm:grid-cols-[minmax(160px,1fr)_minmax(150px,1fr)_150px_165px] sm:gap-4"
                 >
                   <span class="text-[15px] font-semibold text-[color:var(--text-primary)]">{{ user.name }}</span>
                   <span class="text-[color:var(--text-secondary)]">{{ user.postName }}</span>
-                  <span class="text-[color:var(--text-tertiary)] sm:text-right">学号：{{ user.studentNo }}</span>
-                  <span class="text-[color:var(--text-tertiary)] sm:text-right">手机号：{{ user.phone }}</span>
+                  <span class="font-mono tabular-nums text-[color:var(--text-tertiary)]">{{ user.studentNo }}</span>
+                  <span class="font-mono tabular-nums text-[color:var(--text-tertiary)]">{{ user.phone }}</span>
                 </li>
               </ul>
             </details>

@@ -728,6 +728,7 @@ async function runSmokeTest() {
     },
   })
   assert(datedActivity.publishDate === '2030-08-10', '活动单一发布日期保存精度不正确。')
+  assert(datedActivity.ownerName === '新闻媒体中心' && datedActivity.ownerUserId === counselor.id, '活动需求方应统一显示为新闻媒体中心。')
   assert(!('plannedPublishTime' in datedActivity) && !('actualPublishTime' in datedActivity), '活动接口不应再返回计划/实际双日期字段。')
 
   step('验证辅导员只能登记和维护本人发起的宣传需求')
@@ -750,7 +751,8 @@ async function runSmokeTest() {
     body: counselorDemandBody,
   })
   assert(
-    counselorDemand.ownerName === counselor.name && counselorDemand.status === '待处理' && counselorDemand.publishDate === '2030-08-12',
+    counselorDemand.ownerName === '新闻媒体中心' && counselorDemand.ownerUserId === counselor.id &&
+      counselorDemand.status === '待处理' && counselorDemand.publishDate === '2030-08-12',
     '辅导员新需求必须以本人为需求方、固定为待处理并维护单一预计发布日期。',
   )
   await expectFailure(`/api/activities/${counselorDemand.id}`, {
@@ -769,7 +771,7 @@ async function runSmokeTest() {
   })
   assert(
     counselorDemandUpdated.title.endsWith('（补充）') &&
-      counselorDemandUpdated.ownerName === counselor.name &&
+      counselorDemandUpdated.ownerName === '新闻媒体中心' && counselorDemandUpdated.ownerUserId === counselor.id &&
       counselorDemandUpdated.status === '待处理' && counselorDemandUpdated.publishDate === '2030-08-13',
     '辅导员补充本人需求时必须保留负责人、受理状态并继续维护单一预计发布日期。',
   )

@@ -4,6 +4,7 @@ import org.sasee.nmc.model.ApiModels.Activity;
 import org.sasee.nmc.model.ApiModels.BootstrapPayload;
 import org.sasee.nmc.model.ApiModels.BusinessMetrics;
 import org.sasee.nmc.model.ApiModels.CalendarEntry;
+import org.sasee.nmc.model.ApiModels.CreateCalendarPlanResult;
 import org.sasee.nmc.model.ApiModels.DashboardMetric;
 import org.sasee.nmc.model.ApiModels.DashboardOverview;
 import org.sasee.nmc.model.ApiModels.LoginResponse;
@@ -359,27 +360,29 @@ public class MediaCenterService {
     public List<Activity> getActivities() {
         String sql = """
             SELECT a.id, a.title, a.organization, a.column_name, a.status,
-                   COALESCE(substr(a.publish_date, 1, 10), ''), u.name, a.summary
+                   COALESCE(substr(a.publish_date, 1, 10), ''), '新闻媒体中心', a.owner_user_id, a.created_by, a.summary
             FROM activities a
-            JOIN users u ON u.id = a.owner_user_id
             ORDER BY a.id;
             """;
         return runQuery(sql).stream().map(line -> line.split("\t", -1)).map(columns -> new Activity(
             Long.parseLong(columns[0]), columns[1], columns[2], columns[3], columns[4],
-            emptyToNull(columns[5]), columns[6], columns[7]
+            emptyToNull(columns[5]), columns[6], Long.parseLong(columns[7]), Long.parseLong(columns[8]), columns[9]
         )).toList();
     }
 
     public List<CalendarEntry> getCalendarEntries() {
         String sql = """
-            SELECT id, publish_date, activity_title, task_name, group_name, owner_name, assignee_name, status,
+            SELECT id, COALESCE(task_id,0), activity_id, publish_date, activity_title, task_name, group_name,
+                   owner_name, assignee_name, status,
+                   CASE WHEN COALESCE(task_id,0)=0 THEN '计划中' ELSE '已执行' END AS plan_status,
                    published_by, published_by_role, updated_by, updated_at
             FROM calendar_entries
             ORDER BY publish_date ASC, id ASC;
             """;
         return runQuery(sql).stream().map(line -> line.split("\t", -1)).map(columns -> new CalendarEntry(
-            Long.parseLong(columns[0]), columns[1], columns[2], columns[3], columns[4], columns[5],
-            columns[6], columns[7], columns[8], columns[9], columns[10], columns[11]
+            Long.parseLong(columns[0]), parseLongOrNull(columns[1]), Long.parseLong(columns[2]),
+            columns[3], columns[4], columns[5], columns[6], columns[7], columns[8], columns[9], columns[10],
+            columns[11], columns[12], columns[13], columns[14]
         )).toList();
     }
 
@@ -657,8 +660,8 @@ public class MediaCenterService {
         IdentityAccount owner = counselorRequest
             ? operator
             : findIdentityAccountByName(requiredValue(ownerName, "负责人"));
-        if (!targetOrganization.equals(owner.organization()) && !"COUNSELOR".equals(owner.role())) {
-            throw new IllegalArgumentException("负责人不在该活动的组织范围内。");
+        if (!"COUNSELOR".equals(owner.role())) {
+            throw new SecurityException("宣传需求的需求方必须是辅导员。");
         }
         String normalizedPublishDate = activityDate(publishDate, "发布日期", true);
         long id = nextId("activities", 100);
@@ -698,9 +701,12 @@ public class MediaCenterService {
         }
         String targetOrganization = defaultValue(organization, current.organization());
         requireOrganizationScope(operator, targetOrganization);
-        IdentityAccount owner = counselorRequest
-            ? findIdentityAccountByName(current.ownerName())
-            : findIdentityAccountByName(defaultValue(ownerName, current.ownerName()));
+        IdentityAccount owner = counselorRequest || safeTrim(ownerName).isEmpty()
+            ? findIdentityAccount(current.ownerUserId())
+            : findIdentityAccountByName(ownerName);
+        if (!"COUNSELOR".equals(owner.role())) {
+            throw new SecurityException("宣传需求的需求方必须是辅导员。");
+        }
         String normalizedPublishDate = activityDate(
             defaultValue(publishDate, current.publishDate()), "发布日期", true
         );
@@ -836,6 +842,132 @@ public class MediaCenterService {
             calendarInsertSql(taskId, date, operator), auditSql(taskId, operator.id(), "任务下发", "主席或部长完成任务下发"))));
         notifyTaskParticipants(taskId, "TASK_PUBLISHED", "任务已下发", task.taskName());
         return new PublishTaskResult(findTask(taskId), findCalendarEntryByTaskId(taskId));
+    }
+
+    public synchronized CreateCalendarPlanResult createCalendarPlan(
+        Long activityId, String publishDate, String taskName, String description, String taskType,
+        String groupName, Long operatorId
+    ) {
+        IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
+        Activity activity = findActivity(activityId);
+        requireOrganizationScope(operator, activity.organization());
+        WorkGroup group = safeTrim(groupName).isEmpty() ? null : findWorkGroup(groupName);
+        if (group != null && !activity.organization().equals(group.organization())) {
+            throw new IllegalArgumentException("工作组必须与需求所属组织属于同一组织。");
+        }
+        String normalizedTaskName = requiredValue(taskName, "任务名称");
+        String normalizedDescription = requiredValue(description, "任务内容");
+        String normalizedTaskType = requiredValue(taskType, "任务类型");
+        String normalizedDate = activityDate(publishDate, "预计发布时间", true);
+        long entryId = nextId("calendar_entries", 100);
+        String ownerName = group == null ? operator.name() : defaultValue(group.leaderName(), operator.name());
+        String groupNameValue = group == null ? "" : group.name();
+        applySqlScript(transactionSql("""
+            INSERT INTO calendar_entries (
+                id, task_id, activity_id, publish_date, activity_title, task_name, group_name,
+                owner_name, assignee_name, status, published_by, published_by_role, updated_by, updated_at
+            ) VALUES (%d, NULL, %d, '%s', '%s', '%s', '%s', '%s', '%s', '待分配', '%s', '%s', '%s', '%s');
+            UPDATE activities SET status = '已转任务', updated_at = CURRENT_TIMESTAMP
+            WHERE id = %d AND status IN ('待处理', '已受理');
+            %s
+            """.formatted(
+                entryId, activity.id(), escapeSql(normalizedDate), escapeSql(activity.title()),
+                escapeSql(normalizedTaskName), escapeSql(groupNameValue), escapeSql(ownerName),
+                escapeSql(ownerName), escapeSql(operator.name()), escapeSql(operator.role()),
+                escapeSql(operator.name()), escapeSql(currentTimestamp()), activity.id(),
+                auditSql(entryId, operator.id(), "制定计划", "主席或部长完成宣传计划制定: " + normalizedTaskName)
+            )));
+        return new CreateCalendarPlanResult(findCalendarEntry(entryId), activity.id());
+    }
+
+    public synchronized List<CreateCalendarPlanResult> createCalendarPlanBatch(
+        Long activityId, String publishDate, String taskName, String description, String taskType,
+        String groupSpec, Long operatorId
+    ) {
+        IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
+        Activity activity = findActivity(activityId);
+        requireOrganizationScope(operator, activity.organization());
+        String normalizedTaskName = requiredValue(taskName, "任务名称");
+        String normalizedDescription = requiredValue(description, "任务内容");
+        String normalizedTaskType = requiredValue(taskType, "任务类型");
+        String normalizedDate = activityDate(publishDate, "预计发布时间", true);
+        Set<String> uniqueGroupNames = new LinkedHashSet<>();
+        for (String name : splitPipeValues(groupSpec)) {
+            String normalized = safeTrim(name);
+            if (!normalized.isEmpty()) {
+                uniqueGroupNames.add(normalized);
+            }
+        }
+        if (uniqueGroupNames.size() < 2) {
+            throw new IllegalArgumentException("批量制定计划至少需要选择两个工作组。");
+        }
+        List<WorkGroup> groups = new ArrayList<>();
+        for (String name : uniqueGroupNames) {
+            WorkGroup group = findWorkGroup(name);
+            if (!activity.organization().equals(group.organization())) {
+                throw new IllegalArgumentException("工作组必须与需求所属组织属于同一组织。");
+            }
+            groups.add(group);
+        }
+        long firstId = nextId("calendar_entries", 100);
+        StringBuilder inserts = new StringBuilder();
+        for (int index = 0; index < groups.size(); index++) {
+            long entryId = firstId + index;
+            WorkGroup group = groups.get(index);
+            inserts.append("""
+                INSERT INTO calendar_entries (
+                    id, task_id, activity_id, publish_date, activity_title, task_name, group_name,
+                    owner_name, assignee_name, status, published_by, published_by_role, updated_by, updated_at
+                ) VALUES (%d, NULL, %d, '%s', '%s', '%s', '%s', '%s', '%s', '待分配', '%s', '%s', '%s', '%s');
+                """.formatted(
+                    entryId, activity.id(), escapeSql(normalizedDate), escapeSql(activity.title()),
+                    escapeSql(normalizedTaskName), escapeSql(group.name()), escapeSql(group.leaderName()),
+                    escapeSql(group.leaderName()), escapeSql(operator.name()), escapeSql(operator.role()),
+                    escapeSql(operator.name()), escapeSql(currentTimestamp())
+                ));
+        }
+        applySqlScript(transactionSql(inserts +
+            "UPDATE activities SET status = '已转任务', updated_at = CURRENT_TIMESTAMP " +
+            "WHERE id = " + activity.id() + " AND status IN ('待处理', '已受理');\n" +
+            auditSql(firstId, operator.id(), "批量制定计划", "主席或部长完成多组宣传计划制定: " + normalizedTaskName)));
+        return groups.stream().map(group -> {
+            long entryId = firstId + groups.indexOf(group);
+            return new CreateCalendarPlanResult(findCalendarEntry(entryId), activity.id());
+        }).toList();
+    }
+
+    public synchronized Task spawnTaskFromCalendar(Long calendarEntryId, Long operatorId) {
+        IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
+        CalendarEntry entry = findCalendarEntry(calendarEntryId);
+        if (entry.taskId() != null) {
+            throw new IllegalArgumentException("该计划已生成执行任务。");
+        }
+        Activity activity = findActivity(entry.activityId());
+        requireOrganizationScope(operator, activity.organization());
+        WorkGroup group = safeTrim(entry.groupName()).isEmpty() ? null : findWorkGroup(entry.groupName());
+        long taskId = nextId("tasks", 200);
+        String deadline = defaultValue(entry.publishDate(), currentTimestamp().substring(0, 10) + " 23:59");
+        if (deadline.length() <= 10) {
+            deadline = deadline + " 23:59";
+        }
+        applySqlScript(transactionSql("""
+            INSERT INTO tasks (
+                id, activity_id, task_name, description, task_type, group_id, status, publication_status,
+                publish_date, deadline, need_work_hour, priority, performance_weight, review_stage,
+                created_by, primary_assignee_id, created_at, updated_at
+            ) VALUES (%d, %d, '%s', '%s', '%s', %s, '待分配', '已发布', '%s', '%s', 1, '中', 1.0, '待提交', %d, NULL,
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+            UPDATE calendar_entries SET task_id = %d, status = '待分配', updated_by = '%s', updated_at = '%s'
+            WHERE id = %d;
+            %s
+            """.formatted(
+                taskId, activity.id(), escapeSql(entry.taskName()), escapeSql(activity.summary()),
+                escapeSql(entry.taskName()), group == null ? "NULL" : group.id().toString(),
+                escapeSql(entry.publishDate()), escapeSql(deadlineDateTime(deadline, "截止时间")), operator.id(),
+                taskId, escapeSql(operator.name()), escapeSql(currentTimestamp()), calendarEntryId,
+                auditSql(taskId, operator.id(), "生成执行任务", "主席或部长从宣传计划生成任务: " + entry.taskName())
+            )));
+        return findTask(taskId);
     }
 
     public synchronized Task assignTaskGroup(Long taskId, String groupName, Long operatorId) {
@@ -2721,6 +2853,18 @@ public class MediaCenterService {
 
     private String emptyToNull(String value) {
         return safeTrim(value).isEmpty() ? null : value;
+    }
+
+    private Long parseLongOrNull(String value) {
+        String normalized = safeTrim(value);
+        if (normalized.isEmpty() || "0".equals(normalized)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(normalized);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
     }
 
     private String currentTimestamp() {

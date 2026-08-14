@@ -50,8 +50,8 @@ const routes: RouteRecordRaw[] = [
         meta: { permission: 'CALENDAR' },
       },
       {
-        path: 'publish',
-        name: 'publish',
+        path: 'plan',
+        name: 'plan',
         component: PublishTaskPage,
         meta: { permission: 'PUBLISH_TASK' },
       },

@@ -62,8 +62,8 @@ const menuRegistry = [
     permission: 'CALENDAR',
   },
   {
-    label: '任务编排',
-    path: '/publish',
+    label: '制定计划',
+    path: '/plan',
     icon: markRaw(Send),
     permission: 'PUBLISH_TASK',
   },

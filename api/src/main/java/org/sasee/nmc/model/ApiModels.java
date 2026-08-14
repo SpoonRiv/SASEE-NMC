@@ -56,6 +56,8 @@ public final class ApiModels {
         String status,
         String publishDate,
         String ownerName,
+        Long ownerUserId,
+        Long createdById,
         String summary
     ) {
     }
@@ -127,6 +129,8 @@ public final class ApiModels {
 
     public record CalendarEntry(
         Long id,
+        Long taskId,
+        Long activityId,
         String publishDate,
         String activityTitle,
         String taskName,
@@ -134,6 +138,7 @@ public final class ApiModels {
         String ownerName,
         String assigneeName,
         String status,
+        String planStatus,
         String publishedBy,
         String publishedByRole,
         String updatedBy,
@@ -292,6 +297,9 @@ public final class ApiModels {
     }
 
     public record PublishTaskResult(Task task, CalendarEntry calendarEntry) {
+    }
+
+    public record CreateCalendarPlanResult(CalendarEntry calendarEntry, Long activityId) {
     }
 
     public record ApiResponse<T>(boolean success, T data) {

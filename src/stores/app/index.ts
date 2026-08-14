@@ -13,8 +13,10 @@ import {
 import {
   archiveTaskApi,
   createActivityApi,
-  createDraftBatchApi,
+  createCalendarPlanApi,
+  createCalendarPlanBatchApi,
   createDraftApi,
+  createDraftBatchApi,
   createWorkHourAppealApi,
   createWorkHourApi,
   emergencyEditWorkHourApi,
@@ -28,6 +30,7 @@ import {
   reviewSubmissionApi,
   reviewWorkHourAppealApi,
   reviewWorkHourApi,
+  spawnTaskFromCalendarApi,
   submitResultApi,
   updateActivityApi,
   updateCalendarPublishDateApi,
@@ -67,6 +70,7 @@ import type {
   WorkHourAppeal,
   WorkHourStatus,
 } from '@/types/domain'
+import type { CreateCalendarPlanInput } from '@/services/api'
 
 export const useAppStore = defineStore('app', () => {
   const currentUserId = ref<number | null>(null)
@@ -200,20 +204,21 @@ export const useAppStore = defineStore('app', () => {
 
   const visibleActivities = computed(() => {
     const user = currentUser.value
+    const pendingActivities = activitiesRef.value.filter((activity) => activity.status !== '已转任务')
     if (!user) {
-      return activitiesRef.value
+      return pendingActivities
     }
     if (user.role === 'COUNSELOR') {
-      return activitiesRef.value.filter((activity) => activity.ownerName === user.name)
+      return pendingActivities.filter((activity) => activity.createdById === user.id)
     }
     if (user.role === 'MINISTER') {
       const visibleActivityIds = new Set(visibleTaskItems.value.map((task) => task.activityId))
-      return activitiesRef.value.filter(
+      return pendingActivities.filter(
         (activity) => activity.organization === user.organization || visibleActivityIds.has(activity.id),
       )
     }
     const visibleActivityIds = new Set(visibleTaskItems.value.map((task) => task.activityId))
-    return activitiesRef.value.filter((activity) => visibleActivityIds.has(activity.id))
+    return pendingActivities.filter((activity) => visibleActivityIds.has(activity.id))
   })
 
   const pendingTasks = computed(() =>
@@ -742,6 +747,61 @@ export const useAppStore = defineStore('app', () => {
     return task
   }
 
+  async function createCalendarPlan(input: CreateCalendarPlanInput) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'MINISTER' || !hasMenuPermission('PUBLISH_TASK')) {
+      throw new Error('只有主席或部长可以制定宣传计划。')
+    }
+    const result = await createCalendarPlanApi(input, operator.id)
+    calendarEntriesRef.value = [
+      ...calendarEntriesRef.value.filter((item) => item.id !== result.calendarEntry.id),
+      result.calendarEntry,
+    ].sort((left, right) => left.publishDate.localeCompare(right.publishDate))
+    activitiesRef.value = activitiesRef.value.map((item) =>
+      item.id === result.activityId ? { ...item, status: '已转任务' } : item,
+    )
+    refreshDerivedState()
+    await refreshRemoteData()
+    return result.calendarEntry
+  }
+
+  async function createCalendarPlanBatch(input: CreateCalendarPlanInput, groupNames: string[]) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'MINISTER' || !hasMenuPermission('PUBLISH_TASK')) {
+      throw new Error('只有主席或部长可以制定宣传计划。')
+    }
+    const results = await createCalendarPlanBatchApi(input, groupNames, operator.id)
+    const createdIds = new Set(results.map((item) => item.calendarEntry.id))
+    calendarEntriesRef.value = [
+      ...results.map((item) => item.calendarEntry),
+      ...calendarEntriesRef.value.filter((item) => !createdIds.has(item.id)),
+    ].sort((left, right) => left.publishDate.localeCompare(right.publishDate))
+    const activityId = results[0]?.activityId
+    if (activityId) {
+      activitiesRef.value = activitiesRef.value.map((item) =>
+        item.id === activityId ? { ...item, status: '已转任务' } : item,
+      )
+    }
+    refreshDerivedState()
+    await refreshRemoteData()
+    return results.map((item) => item.calendarEntry)
+  }
+
+  async function spawnTaskFromCalendar(entryId: number) {
+    const operator = requireRemoteWrite()
+    if (operator.role !== 'MINISTER' || !hasMenuPermission('PUBLISH_TASK')) {
+      throw new Error('只有主席或部长可以生成执行任务。')
+    }
+    const task = normalizeTaskRelations(await spawnTaskFromCalendarApi(entryId, operator.id))
+    taskItems.value = [task, ...taskItems.value.filter((item) => item.id !== task.id)]
+    calendarEntriesRef.value = calendarEntriesRef.value.map((item) =>
+      item.id === entryId ? { ...item, taskId: task.id, status: task.status, planStatus: '已执行' } : item,
+    )
+    refreshDerivedState()
+    await refreshRemoteData()
+    return task
+  }
+
   async function updateRoleMenuPermissions(role: UserRole, permissionCodes: MenuPermissionCode[]) {
     const operator = requireRemoteWrite()
     if (operator.role !== 'COUNSELOR') {
@@ -1009,9 +1069,12 @@ export const useAppStore = defineStore('app', () => {
     notifications: userNotifications,
     unreadNotificationCount,
     performanceItems: performanceItemsRef,
+    createCalendarPlan,
+    createCalendarPlanBatch,
     createDraft,
     createDraftBatch,
     publishDraft,
+    spawnTaskFromCalendar,
     organizationSummaries,
     pendingTasks,
     pendingWorkHours,

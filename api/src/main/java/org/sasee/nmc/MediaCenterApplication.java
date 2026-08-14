@@ -4,6 +4,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.sasee.nmc.model.ApiModels.ApiResponse;
+import org.sasee.nmc.model.ApiModels.CreateCalendarPlanResult;
 import org.sasee.nmc.model.ApiModels.PublishTaskResult;
 import org.sasee.nmc.service.MediaCenterService;
 
@@ -33,6 +34,9 @@ public class MediaCenterApplication {
     private static final Pattern TASK_PUBLISH_PATH = Pattern.compile("^/api/tasks/(\\d+)/publish$");
     private static final Pattern SUBMISSION_REVIEW_PATH = Pattern.compile("^/api/submissions/(\\d+)/review$");
     private static final Pattern CALENDAR_ENTRY_PATH = Pattern.compile("^/api/calendar/(\\d+)$");
+    private static final Pattern CALENDAR_SPAWN_PATH = Pattern.compile("^/api/calendar/(\\d+)/spawn$");
+    private static final Pattern CALENDAR_PLAN_PATH = Pattern.compile("^/api/calendar/plans$");
+    private static final Pattern CALENDAR_PLAN_BATCH_PATH = Pattern.compile("^/api/calendar/plans/batch$");
     private static final Pattern WORK_HOUR_REVIEW_PATH = Pattern.compile("^/api/workhours/(\\d+)/review$");
     private static final Pattern WORK_HOUR_EMERGENCY_EDIT_PATH = Pattern.compile("^/api/workhours/(\\d+)/emergency-edit$");
     private static final Pattern WORK_HOUR_APPEAL_PATH = Pattern.compile("^/api/workhours/(\\d+)/appeals$");
@@ -166,6 +170,36 @@ public class MediaCenterApplication {
                     Long.parseLong(activityMatcher.group(1)), body.string("title"), body.string("organization"),
                     body.string("columnName"), body.string("status"), body.string("publishDate"),
                     body.string("ownerName"), body.string("summary"), body.longValue("operatorId")
+                )));
+                return;
+            }
+
+            if (matches(method, path, "POST", "/api/calendar/plans")) {
+                RequestBody body = requestBody(exchange);
+                CreateCalendarPlanResult result = mediaCenterService.createCalendarPlan(
+                    body.longValue("activityId"), body.string("publishDate"), body.string("taskName"),
+                    body.string("description"), body.string("taskType"), body.string("groupName"),
+                    body.longValue("operatorId")
+                );
+                sendJson(exchange, 200, ApiResponse.ok(result));
+                return;
+            }
+
+            if (matches(method, path, "POST", "/api/calendar/plans/batch")) {
+                RequestBody body = requestBody(exchange);
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.createCalendarPlanBatch(
+                    body.longValue("activityId"), body.string("publishDate"), body.string("taskName"),
+                    body.string("description"), body.string("taskType"), body.string("groupSpec"),
+                    body.longValue("operatorId")
+                )));
+                return;
+            }
+
+            Matcher calendarSpawnMatcher = CALENDAR_SPAWN_PATH.matcher(path);
+            if ("POST".equalsIgnoreCase(method) && calendarSpawnMatcher.matches()) {
+                RequestBody body = requestBody(exchange);
+                sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.spawnTaskFromCalendar(
+                    Long.parseLong(calendarSpawnMatcher.group(1)), body.longValue("operatorId")
                 )));
                 return;
             }
