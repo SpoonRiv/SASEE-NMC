@@ -131,7 +131,6 @@ export interface PublishTaskInput {
   reviewerName: string
   deadline: string
   priority: Task['priority']
-  needWorkHour: boolean
   participants: TaskParticipant[]
   performanceWeight: number
 }

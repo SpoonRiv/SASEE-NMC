@@ -318,7 +318,7 @@ export const useAppStore = defineStore('app', () => {
       return true
     }
 
-    if (userIsParticipant && task.needWorkHour && task.status === '待填报工时') {
+    if (userIsParticipant && task.status === '待填报工时') {
       const ownRecords = workHourItems.value.filter((record) =>
         record.taskId === task.id &&
         (record.userId ? record.userId === user.id : record.userName === user.name),
@@ -487,9 +487,6 @@ export const useAppStore = defineStore('app', () => {
   })
 
   function allRequiredWorkHoursApproved(task: Task) {
-    if (!task.needWorkHour) {
-      return true
-    }
     const participants = taskParticipants(task)
     if (!participants.length) {
       return false
@@ -843,7 +840,7 @@ export const useAppStore = defineStore('app', () => {
     if (submission.reviewStage) {
       task.reviewStage = submission.reviewStage
       if (submission.reviewStage === '已通过') {
-        task.status = task.needWorkHour ? '待填报工时' : '待整理归档'
+        task.status = '待填报工时'
       } else if (submission.reviewStage === '退回修改' ||
         submission.reviewStage === '部长初审' ||
         submission.reviewStage === '组长初审' ||

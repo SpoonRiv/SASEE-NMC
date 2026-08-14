@@ -175,7 +175,7 @@ public class MediaCenterApplication {
                 sendJson(exchange, 200, ApiResponse.ok(mediaCenterService.createDraftBatch(
                     body.longValue("activityId"), body.string("publishDate"), body.string("taskName"),
                     body.string("description"), body.string("taskType"), body.string("groupSpec"),
-                    body.string("deadline"), body.booleanValue("needWorkHour", true), body.string("priority"),
+                    body.string("deadline"), body.string("priority"),
                     body.doubleValue("performanceWeight", 1.0), body.longValue("operatorId")
                 )));
                 return;
@@ -187,8 +187,7 @@ public class MediaCenterApplication {
                     body.longValue("activityId"), body.string("publishDate"), body.string("taskName"),
                     body.string("description"), body.string("taskType"), body.string("groupName"),
                     body.string("participantSpec"), body.longValue("primaryAssigneeId"), body.string("deadline"),
-                    body.booleanValue("needWorkHour", true), body.string("priority"),
-                    body.doubleValue("performanceWeight", 1.0), body.longValue("operatorId")
+                    body.string("priority"), body.doubleValue("performanceWeight", 1.0), body.longValue("operatorId")
                 );
                 sendJson(exchange, 200, ApiResponse.ok(new PublishTaskResult(task, null)));
                 return;
@@ -200,7 +199,7 @@ public class MediaCenterApplication {
                     body.longValue("activityId"), body.string("publishDate"), body.string("taskName"),
                     body.string("description"), body.string("taskType"), body.string("groupName"),
                     body.string("participantSpec"), body.longValue("primaryAssigneeId"), body.string("assigneeName"),
-                    body.string("deadline"), body.booleanValue("needWorkHour", true), body.string("priority"),
+                    body.string("deadline"), body.string("priority"),
                     body.doubleValue("performanceWeight", 1.0), body.longValue("operatorId")
                 )));
                 return;

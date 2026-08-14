@@ -85,7 +85,7 @@ async function exportExcel() {
     ]),
   ]
   const detailRows = [
-    ['计划编号', '活动名称', '活动发布日期', '计划名称', '计划类型', '工作组', '主要负责人', '审核人', '计划状态', '截止时间', '优先级', '需要工作积分', '归档标题', '归档链接'],
+    ['计划编号', '活动名称', '活动发布日期', '计划名称', '计划类型', '工作组', '主要负责人', '审核人', '计划状态', '截止时间', '优先级', '归档标题', '归档链接'],
     ...filteredTasks.value.map((task) => {
       const activity = activityById.get(task.activityId)
       return [
@@ -100,7 +100,6 @@ async function exportExcel() {
         displayBusinessText(task.status),
         task.deadline,
         task.priority,
-        task.needWorkHour ? '是' : '否',
         task.archiveTitle ?? '',
         task.archiveLink ?? '',
       ]

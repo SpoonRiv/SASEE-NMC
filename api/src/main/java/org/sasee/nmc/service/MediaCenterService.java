@@ -422,7 +422,7 @@ public class MediaCenterService {
                        WHERE mg.group_name = g.name AND leader.role = 'LEADER'
                        ORDER BY mg.sort_order, leader.id LIMIT 1
                    ), ''),
-                   t.status, t.deadline, t.need_work_hour, t.priority, t.performance_weight,
+                   t.status, t.deadline, 1, t.priority, t.performance_weight,
                    COALESCE(t.archive_link, ''), COALESCE(t.archive_title, ''),
                    t.publication_status, t.review_stage, creator.name,
                    COALESCE(t.reopen_reason, ''), t.updated_at
@@ -724,14 +724,14 @@ public class MediaCenterService {
 
     public synchronized Task createDraft(
         Long activityId, String publishDate, String taskName, String description, String taskType, String groupName,
-        String participantSpec, Long primaryAssigneeId, String deadline, boolean needWorkHour,
+        String participantSpec, Long primaryAssigneeId, String deadline,
         String priority, double performanceWeight, Long operatorId
     ) {
         IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
         Activity activity = findActivity(activityId);
         requireOrganizationScope(operator, activity.organization());
         return createTask(false, activity, activityDate(publishDate, "预计发布时间", true), taskName, description, taskType, groupName, participantSpec,
-            primaryAssigneeId, deadline, needWorkHour, priority, performanceWeight, operator);
+            primaryAssigneeId, deadline, priority, performanceWeight, operator);
     }
 
     /**
@@ -741,7 +741,7 @@ public class MediaCenterService {
      */
     public synchronized List<Task> createDraftBatch(
         Long activityId, String publishDate, String taskName, String description, String taskType, String groupSpec,
-        String deadline, boolean needWorkHour, String priority, double performanceWeight, Long operatorId
+        String deadline, String priority, double performanceWeight, Long operatorId
     ) {
         IdentityAccount operator = requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
         Activity activity = findActivity(activityId);
@@ -793,7 +793,7 @@ public class MediaCenterService {
                 """.formatted(
                 taskId, activity.id(), escapeSql(normalizedTaskName), escapeSql(normalizedDescription),
                 escapeSql(normalizedTaskType), group.id(), escapeSql(normalizedPublishDate),
-                escapeSql(normalizedDeadline), needWorkHour ? 1 : 0, escapeSql(normalizedPriority),
+                escapeSql(normalizedDeadline), 1, escapeSql(normalizedPriority),
                 decimal(performanceWeight), operator.id(),
                 auditSql(taskId, operator.id(), "创建草稿", normalizedTaskName)
             ));
@@ -805,7 +805,7 @@ public class MediaCenterService {
     public synchronized PublishTaskResult publishTask(
         Long activityId, String publishDate, String taskName, String description, String taskType,
         String groupName, String participantSpec, Long primaryAssigneeId, String assigneeName,
-        String deadline, boolean needWorkHour, String priority, double performanceWeight, Long operatorId
+        String deadline, String priority, double performanceWeight, Long operatorId
     ) {
         requireRoleWithPermission(operatorId, "PUBLISH_TASK", "MINISTER");
         throw new IllegalArgumentException("正式任务必须先创建并完成草稿分配，再由主席或部长发布草稿。");
@@ -877,7 +877,7 @@ public class MediaCenterService {
         List<ParticipantInput> participants = parseParticipants(participantSpec, primaryAssigneeId);
         TaskContext target = new TaskContext(
             current.taskId(), current.taskName(), current.organization(), targetGroup.id(), targetGroup.name(),
-            current.publicationStatus(), current.status(), primaryAssigneeId, current.needWorkHour(), current.reviewStage()
+            current.publicationStatus(), current.status(), primaryAssigneeId, true, current.reviewStage()
         );
         validateParticipantsForGroup(participants, target, operator);
         preventRemovingParticipantsWithRecords(taskId, participants);
@@ -1014,7 +1014,7 @@ public class MediaCenterService {
         } else if ("主席部长复审".equals(stage)) {
             nextStage = "已通过";
             nextStatus = "已通过";
-            taskStatus = context.needWorkHour() ? "待填报工时" : "待整理归档";
+            taskStatus = "待填报工时";
         } else {
             throw new IllegalArgumentException("当前成果不在部长审核节点。");
         }
@@ -1048,9 +1048,6 @@ public class MediaCenterService {
         requirePublishedOpenTask(context);
         if (!hasPassedLatestSubmission(taskId)) {
             throw new IllegalArgumentException("成果完成部长初审和另一名主席或部长复审后才能填报工作积分。");
-        }
-        if (!context.needWorkHour()) {
-            throw new IllegalArgumentException("该任务发布时已标记为无需填报工作积分。");
         }
         if (!isTaskParticipant(taskId, operator.id())) {
             throw new SecurityException("只能为本人参与的任务填报工作积分。");
@@ -1289,7 +1286,7 @@ public class MediaCenterService {
         if (!hasPassedLatestSubmission(taskId)) {
             throw new IllegalArgumentException("成果尚未完成部长两级审核，不能归档。");
         }
-        if (context.needWorkHour() && !allParticipantHoursApproved(taskId)) {
+        if (!allParticipantHoursApproved(taskId)) {
             throw new IllegalArgumentException("所有参与人的所需工作积分均审核通过后才能归档。");
         }
         if (hasPendingWorkHourAppeals(taskId)) {
@@ -1378,7 +1375,7 @@ public class MediaCenterService {
     private Task createTask(
         boolean published, Activity activity, String publishDate, String taskName, String description,
         String taskType, String groupName, String participantSpec, Long primaryAssigneeId,
-        String deadline, boolean needWorkHour, String priority, double performanceWeight, IdentityAccount operator
+        String deadline, String priority, double performanceWeight, IdentityAccount operator
     ) {
         String normalizedDescription = requiredValue(description, "任务内容");
         String normalizedPublishDate = activityDate(publishDate, "预计发布时间", true);
@@ -1399,7 +1396,7 @@ public class MediaCenterService {
             }
             validateParticipantsForGroup(participants,
                 new TaskContext(0, taskName, group.organization(), group.id(), group.name(),
-                    published ? "已发布" : "草稿", "待分配", primaryAssigneeId, needWorkHour, "待提交"), operator);
+                    published ? "已发布" : "草稿", "待分配", primaryAssigneeId, true, "待提交"), operator);
         }
         long id = nextId("tasks", 200);
         StringBuilder participantSql = new StringBuilder();
@@ -1425,7 +1422,7 @@ public class MediaCenterService {
             id, activity.id(), escapeSql(requiredValue(taskName, "任务名称")), escapeSql(normalizedDescription),
             escapeSql(requiredValue(taskType, "任务类型")), group == null ? "NULL" : group.id().toString(),
             published ? "进行中" : "待分配", published ? "已发布" : "草稿", escapeSql(normalizedPublishDate),
-            escapeSql(normalizedDeadline), needWorkHour ? 1 : 0,
+            escapeSql(normalizedDeadline), 1,
             escapeSql(defaultValue(priority, "中")), decimal(performanceWeight), operator.id(),
             primaryAssigneeId == null || primaryAssigneeId <= 0 ? "NULL" : primaryAssigneeId.toString(),
             participantSql, calendarSql,
@@ -1712,11 +1709,7 @@ public class MediaCenterService {
             }
         } else if ("已通过".equals(nextStage)) {
             notifyTaskParticipants(submission.taskId(), "RESULT_PASSED", "成果已默认通过", context.taskName());
-            if (context.needWorkHour()) {
-                notifyTaskParticipants(submission.taskId(), "TASK_WORKHOUR_PENDING", "成果已通过，请填报工作积分", context.taskName());
-            } else {
-                notifyTaskManagers(context, "TASK_ARCHIVE_READY", "成果已通过，可以归档", context.taskName());
-            }
+            notifyTaskParticipants(submission.taskId(), "TASK_WORKHOUR_PENDING", "成果已通过，请填报工作积分", context.taskName());
         }
     }
 
@@ -1958,6 +1951,7 @@ public class MediaCenterService {
         if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name='performance_weight';"))) {
             applySqlScript("ALTER TABLE tasks ADD COLUMN performance_weight REAL NOT NULL DEFAULT 1.0 CHECK(performance_weight>=0.1 AND performance_weight<=10);");
         }
+        applySqlScript("UPDATE tasks SET need_work_hour = 1 WHERE need_work_hour <> 1;");
         if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('submissions') WHERE name='counselor_decision';"))) {
             applySqlScript("ALTER TABLE submissions ADD COLUMN counselor_decision TEXT NOT NULL DEFAULT '未操作';");
         }
@@ -2472,7 +2466,7 @@ public class MediaCenterService {
     private TaskContext taskContext(Long taskId) {
         String sql = """
             SELECT t.id,t.task_name,a.organization,COALESCE(t.group_id,0),COALESCE(g.name,''),
-                   t.publication_status,t.status,COALESCE(t.primary_assignee_id,0),t.need_work_hour,t.review_stage
+                   t.publication_status,t.status,COALESCE(t.primary_assignee_id,0),1,t.review_stage
             FROM tasks t JOIN activities a ON a.id=t.activity_id
             LEFT JOIN work_groups g ON g.id=t.group_id WHERE t.id=%d;
             """.formatted(taskId);

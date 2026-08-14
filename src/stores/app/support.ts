@@ -46,7 +46,7 @@ export function getDefaultMenuPermissions(role: User['role']): MenuPermissionCod
     case 'COUNSELOR':
       return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS']
     case 'MINISTER':
-      return ['ORGANIZATION', 'ACTIVITIES', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS']
+      return ['ORGANIZATION', 'CALENDAR', 'PUBLISH_TASK', 'TASKS', 'WORKHOURS', 'REPORTS', 'SETTINGS']
     case 'LEADER':
     case 'CORE_MEMBER':
       return ['ORGANIZATION', 'CALENDAR', 'TASKS', 'WORKHOURS', 'SETTINGS']
@@ -100,6 +100,7 @@ export function normalizeTask(task: Task): Task {
     ...task,
     description: task.description ?? '',
     status,
+    needWorkHour: true,
     participants: task.participants ?? [],
     reviewStage: task.reviewStage ?? '待提交',
     performanceWeight: task.performanceWeight ?? 1,

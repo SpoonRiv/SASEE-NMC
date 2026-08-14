@@ -7,7 +7,6 @@ import {
   FileSpreadsheet,
   Search,
   Upload,
-  UsersRound,
   X,
 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -493,55 +492,37 @@ onBeforeUnmount(() => {
             class="space-y-3 px-3 py-3 sm:px-5 sm:py-4"
             :aria-label="`${organization.name}组织成员层级`"
           >
-            <details
+            <ul
               v-if="organization.managementMembers.length"
-              open
-              class="tree-details overflow-hidden rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--accent-soft)]/30"
+              class="px-3 sm:px-4"
             >
-              <summary class="tree-summary flex cursor-pointer items-center justify-between gap-3 px-3.5 py-3 sm:px-4">
-                <div class="flex min-w-0 items-center gap-2">
-                  <ChevronRight class="tree-chevron size-4 shrink-0 text-[color:var(--accent)] transition-transform" />
-                  <UsersRound
-                    :size="18"
-                    class="shrink-0 text-[color:var(--accent)]"
-                  />
-                  <h4 class="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
-                    主席部长
-                  </h4>
-                </div>
-                <span class="text-sm text-[color:var(--text-tertiary)]">
-                  {{ organization.managementMembers.length }} 人
-                </span>
-              </summary>
-              <ul class="border-t border-[color:var(--border-soft)] bg-[color:var(--surface-primary)] px-3 sm:px-4">
-                <li
-                  v-for="user in organization.managementMembers"
-                  :key="user.id"
-                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_110px_130px] sm:gap-4"
-                >
-                  <div class="flex min-w-0 items-center gap-3">
-                    <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">{{ user.name.slice(0, 1) }}</span>
-                    <div class="min-w-0">
-                      <p class="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
-                        {{ user.name }}
-                      </p>
-                      <p class="mt-0.5 text-xs text-[color:var(--text-tertiary)]">
-                        {{ identityText(user) }}
-                      </p>
-                    </div>
+              <li
+                v-for="user in organization.managementMembers"
+                :key="user.id"
+                class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_minmax(145px,auto)_minmax(165px,auto)] sm:gap-4"
+              >
+                <div class="flex min-w-0 items-center gap-3">
+                  <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">{{ user.name.slice(0, 1) }}</span>
+                  <div class="min-w-0">
+                    <p class="truncate text-[15px] font-semibold text-[color:var(--text-primary)]">
+                      {{ user.name }}
+                    </p>
+                    <p class="mt-0.5 text-xs text-[color:var(--text-tertiary)]">
+                      {{ identityText(user) }}
+                    </p>
                   </div>
-                  <p class="truncate text-sm text-[color:var(--text-secondary)]">
-                    {{ user.postName }}
-                  </p>
-                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    {{ user.studentNo }}
-                  </p>
-                  <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    {{ user.phone }}
-                  </p>
-                </li>
-              </ul>
-            </details>
+                </div>
+                <p class="truncate text-sm text-[color:var(--text-secondary)]">
+                  {{ user.postName }}
+                </p>
+                <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
+                  学号：{{ user.studentNo }}
+                </p>
+                <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
+                  手机号：{{ user.phone }}
+                </p>
+              </li>
+            </ul>
 
             <details
               v-for="group in organization.groups"
@@ -568,7 +549,7 @@ onBeforeUnmount(() => {
                 <li
                   v-for="user in group.members"
                   :key="user.id"
-                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_110px_130px] sm:gap-4"
+                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 last:border-b-0 sm:grid-cols-[minmax(200px,1.3fr)_minmax(150px,1fr)_minmax(145px,auto)_minmax(165px,auto)] sm:gap-4"
                 >
                   <div class="flex min-w-0 items-center gap-3">
                     <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[color:var(--accent-soft)] text-sm font-semibold text-[color:var(--accent)]">{{ user.name.slice(0, 1) }}</span>
@@ -585,10 +566,10 @@ onBeforeUnmount(() => {
                     {{ user.postName }}
                   </p>
                   <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    {{ user.studentNo }}
+                    学号：{{ user.studentNo }}
                   </p>
                   <p class="text-sm text-[color:var(--text-tertiary)] sm:text-right">
-                    {{ user.phone }}
+                    手机号：{{ user.phone }}
                   </p>
                 </li>
               </ul>
@@ -617,12 +598,12 @@ onBeforeUnmount(() => {
                 <li
                   v-for="user in organization.ungroupedMembers"
                   :key="user.id"
-                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 text-sm last:border-0 sm:grid-cols-[minmax(160px,1fr)_minmax(150px,1fr)_110px_130px] sm:gap-4"
+                  class="grid min-w-0 items-center gap-2 border-b border-[color:var(--border-soft)] py-3 text-sm last:border-0 sm:grid-cols-[minmax(160px,1fr)_minmax(150px,1fr)_minmax(145px,auto)_minmax(165px,auto)] sm:gap-4"
                 >
                   <span class="text-[15px] font-semibold text-[color:var(--text-primary)]">{{ user.name }}</span>
                   <span class="text-[color:var(--text-secondary)]">{{ user.postName }}</span>
-                  <span class="text-[color:var(--text-tertiary)] sm:text-right">{{ user.studentNo }}</span>
-                  <span class="text-[color:var(--text-tertiary)] sm:text-right">{{ user.phone }}</span>
+                  <span class="text-[color:var(--text-tertiary)] sm:text-right">学号：{{ user.studentNo }}</span>
+                  <span class="text-[color:var(--text-tertiary)] sm:text-right">手机号：{{ user.phone }}</span>
                 </li>
               </ul>
             </details>

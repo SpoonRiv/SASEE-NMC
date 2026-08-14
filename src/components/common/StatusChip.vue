@@ -20,6 +20,7 @@ const toneMap: Record<string, string> = {
   待发布: 'bg-amber-500/14 text-amber-700 ring-amber-400/24 dark:text-amber-200',
   草稿: 'bg-slate-500/12 text-slate-700 ring-slate-400/20 dark:text-slate-200',
   待提交: 'bg-slate-500/12 text-slate-700 ring-slate-400/20 dark:text-slate-200',
+  尚未提交成果: 'bg-slate-500/12 text-slate-700 ring-slate-400/20 dark:text-slate-200',
   部长初审: 'bg-amber-500/14 text-amber-700 ring-amber-400/24 dark:text-amber-200',
   组长初审: 'bg-amber-500/14 text-amber-700 ring-amber-400/24 dark:text-amber-200',
   主席部长复审: 'bg-orange-500/14 text-orange-700 ring-orange-400/24 dark:text-orange-200',

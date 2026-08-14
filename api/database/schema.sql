@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS tasks (
         CHECK (publication_status IN ('草稿', '已发布')),
     publish_date TEXT,
     deadline TEXT NOT NULL,
-    need_work_hour INTEGER NOT NULL DEFAULT 1 CHECK (need_work_hour IN (0, 1)),
+    need_work_hour INTEGER NOT NULL DEFAULT 1 CHECK (need_work_hour = 1),
     priority TEXT NOT NULL DEFAULT '中',
     performance_weight REAL NOT NULL DEFAULT 1.0
         CHECK (performance_weight >= 0.1 AND performance_weight <= 10),

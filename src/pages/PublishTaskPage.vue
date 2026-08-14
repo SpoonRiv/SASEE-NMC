@@ -25,7 +25,6 @@ const form = reactive({
   deadline: '',
   priority: '中' as Task['priority'],
   performanceWeight: 1,
-  needWorkHour: true,
 })
 
 const isMinister = computed(() => store.currentUser?.role === 'MINISTER')
@@ -39,7 +38,7 @@ const actionLabel = computed(() => isMultiGroupDraft.value
   : '下发任务')
 const executionHint = computed(() => isMultiGroupDraft.value
   ? '系统会按工作组拆成独立任务，下发后可在任务中心分别安排参与人和分工。'
-  : '下发后任务将进入宣传日历和任务中心；未下发内容仍保留在宣传需求中。')
+  : '下发后任务将进入宣传日历和任务中心，对应的宣传需求会自动标记为"已转任务"。')
 const participantIds = computed(() => new Set(participants.value.map((item) => item.userId)))
 const primaryParticipant = computed(() => participants.value.find((item) => item.isPrimary) ?? null)
 const availableGroups = computed(() => store.workGroups.filter((group) =>
@@ -127,7 +126,6 @@ function resetForm() {
   form.deadline = ''
   form.priority = '中'
   form.performanceWeight = 1
-  form.needWorkHour = true
   participants.value = []
   submitError.value = ''
   completedMessage.value = ''
@@ -160,7 +158,6 @@ async function submitForm() {
       deadline: form.deadline.replace('T', ' '),
       priority: form.priority,
       performanceWeight: form.performanceWeight,
-      needWorkHour: form.needWorkHour,
       participants: participants.value.map((item) => ({ ...item, division: item.division.trim() })),
     } as const
     const drafts = isMultiGroupDraft.value
@@ -194,10 +191,10 @@ if (store.currentUser?.name) {
       class="app-panel rounded-xl px-5 py-14 text-center"
     >
       <h2 class="text-base font-semibold text-[color:var(--text-primary)]">
-        任务下发由主席或部长负责
+        任务编排由主席或部长负责
       </h2>
       <p class="app-text-muted mt-2 text-sm">
-        需求方请在“宣传需求”提交和查看需求；任务中心对辅导员保持只读。
+        辅导员提交宣传需求，主席部长在此细化并下发任务。任务下发后会自动同步到宣传日历和任务中心。
       </p>
     </section>
 
@@ -224,7 +221,7 @@ if (store.currentUser?.name) {
               基本信息
             </h2>
             <p class="app-text-muted mt-1 text-xs">
-              从已受理的宣传需求出发，明确任务内容和计划时间。
+              从待处理或已受理的宣传需求出发，细化任务内容、明确工作组和交付时间。
             </p>
           </div>
           <span class="app-tag inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium">
@@ -327,14 +324,6 @@ if (store.currentUser?.name) {
               required
             >
             <span class="app-text-soft block text-[11px]">有效工作积分 × 权重，范围 0.1–10</span>
-          </label>
-          <label class="flex min-h-10 items-center gap-3 self-end rounded-lg border border-[color:var(--border-soft)] bg-[color:var(--surface-secondary)] px-3 py-2.5 text-sm">
-            <input
-              v-model="form.needWorkHour"
-              type="checkbox"
-              class="size-4 accent-[color:var(--accent)]"
-            >
-            需要所有参与人填报并审核工作积分
           </label>
         </div>
       </section>

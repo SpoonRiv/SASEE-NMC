@@ -172,7 +172,6 @@ const pendingHourTasks = computed(() => {
   const user = store.currentUser
   if (!user) return []
   return store.visibleTaskItems.filter((task) =>
-    task.needWorkHour &&
     task.status === '待填报工时' &&
     store.taskParticipants(task).some((participant) => participant.userId === user.id),
   )

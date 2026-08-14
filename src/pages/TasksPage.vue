@@ -108,6 +108,16 @@ const progressActionLabel = computed(() => {
   if (nextProgressStatus.value === '待整理归档') return '完成执行，进入归档'
   return ''
 })
+const resultReviewTitle = computed(() => `审核成果 · ${selectedTask.value?.reviewStage ?? '待审核'}`)
+const resultReviewHint = computed(() => selectedTask.value?.reviewStage === '主席部长复审'
+  ? '请核对成果及初审意见。通过后成果审核完成，并进入工作积分填报。'
+  : '请核对成果内容与交付要求。通过后将交由另一名主席或部长复审。')
+const resultPassLabel = computed(() => selectedTask.value?.reviewStage === '主席部长复审'
+  ? '复审通过，完成审核'
+  : '初审通过，提交复审')
+const resultReviewProgress = computed(() => selectedTask.value?.reviewStage === '待提交'
+  ? '尚未提交成果'
+  : selectedTask.value?.reviewStage || '尚未提交成果')
 const canShowArchive = computed(() => Boolean(
   selectedTask.value &&
   store.currentUser?.role === 'MINISTER' &&
@@ -256,9 +266,14 @@ async function reviewResult(decision: ResultDecision) {
     actionError.value = '请先填写审核意见。'
     return
   }
+  const currentStage = selectedTask.value?.reviewStage
   await runAction(
     () => store.reviewSubmission(submission.id, decision, reviewComment.value),
-    decision === '通过' ? '审核意见已记录。' : decision === '待定' ? '已标记为待定。' : '成果已退回修订。',
+    decision === '通过'
+      ? currentStage === '主席部长复审'
+        ? '成果复审已通过，审核流程完成。'
+        : '成果初审已通过，已提交另一名主席或部长复审。'
+      : decision === '待定' ? '成果审核已标记为待定。' : '成果未通过，已退回参与人修改。',
   )
   reviewComment.value = ''
 }
@@ -463,17 +478,10 @@ async function reopenTask() {
           </div>
           <div>
             <dt class="app-text-soft">
-              是否填工作积分
-            </dt><dd class="mt-1">
-              {{ selectedTask.needWorkHour ? '需要' : '不需要' }}
-            </dd>
-          </div>
-          <div>
-            <dt class="app-text-soft">
-              成果审核
+              成果审核进度
             </dt>
             <dd class="mt-1">
-              <StatusChip :label="selectedTask.reviewStage || '待提交'" />
+              <StatusChip :label="resultReviewProgress" />
             </dd>
           </div>
           <div>
@@ -673,13 +681,16 @@ async function reopenTask() {
             open
           >
             <summary class="cursor-pointer px-3 py-2.5 text-sm font-medium">
-              办理 {{ selectedTask.reviewStage }}
+              {{ resultReviewTitle }}
             </summary>
             <div class="space-y-2 border-t border-[color:var(--border-soft)] p-3">
+              <p class="app-text-muted text-xs leading-5">
+                {{ resultReviewHint }}
+              </p>
               <textarea
                 v-model="reviewComment"
                 class="app-input min-h-20 w-full px-3 py-2 text-sm"
-                placeholder="审核意见（必填）"
+                placeholder="填写本次审核结论与修改建议（必填）"
               />
               <div class="grid grid-cols-2 gap-2">
                 <button
@@ -688,7 +699,7 @@ async function reopenTask() {
                   :disabled="actionBusy"
                   @click="reviewResult('通过')"
                 >
-                  通过
+                  {{ resultPassLabel }}
                 </button>
                 <button
                   type="button"
@@ -696,7 +707,7 @@ async function reopenTask() {
                   :disabled="actionBusy"
                   @click="reviewResult('不通过')"
                 >
-                  不通过
+                  退回修改
                 </button>
               </div>
             </div>
@@ -724,7 +735,7 @@ async function reopenTask() {
                 v-if="!archiveReady"
                 class="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
               >
-                任务需先进入“待整理归档”，需要工作积分时还应确保所有参与人的工作积分均审核通过。
+                任务需先进入“待整理归档”，并确保所有参与人的工作积分均审核通过。
               </p>
               <input
                 v-model="archiveTitle"

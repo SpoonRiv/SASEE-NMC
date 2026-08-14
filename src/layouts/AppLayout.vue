@@ -243,10 +243,17 @@ async function handleLogout() {
         </button>
         <div
           v-if="store.currentUser"
-          class="ml-1 hidden h-9 min-w-0 items-center gap-2 border-l border-[color:var(--border-soft)] pl-3 sm:flex"
+          class="ml-1 hidden h-9 min-w-0 items-center gap-2.5 border-l border-[color:var(--border-soft)] pl-3 sm:flex"
           aria-label="当前登录用户"
         >
-          <div class="min-w-0 max-w-[172px] text-left">
+          <div
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-blue-600 text-sm font-semibold text-white shadow-sm"
+            :title="store.currentUser.name"
+            aria-hidden="true"
+          >
+            {{ store.currentUser.name.slice(0, 1) }}
+          </div>
+          <div class="min-w-0 max-w-[140px] text-left">
             <p
               class="truncate text-[15px] font-semibold leading-5 tracking-[0.01em] text-[color:var(--text-primary)]"
               :title="store.currentUser.name"
@@ -257,7 +264,7 @@ async function handleLogout() {
               class="mt-0.5 truncate font-mono text-[11px] font-medium leading-4 tracking-[0.04em] text-[color:var(--text-tertiary)]"
               :title="store.currentUser.studentNo"
             >
-              学号 {{ store.currentUser.studentNo }}
+              {{ store.currentUser.studentNo }}
             </p>
           </div>
           <span class="app-tag hidden shrink-0 rounded-md px-2 py-1 text-[10px] font-medium md:inline-flex">
@@ -307,12 +314,11 @@ async function handleLogout() {
     <div class="h-[calc(100dvh-3.5rem)] min-h-0 min-w-0 overflow-hidden lg:pl-60">
       <main
         ref="mainContent"
-        class="app-scroll-area h-full min-h-0 w-full px-4 py-3 sm:px-6 lg:px-6"
-        :class="route.name === 'tasks' ? 'overflow-y-auto md:overflow-hidden' : 'overflow-y-auto'"
+        class="h-full min-h-0 w-full overflow-hidden px-4 py-3 sm:px-6 lg:px-6"
       >
         <div
-          class="mx-auto w-full max-w-[1500px]"
-          :class="route.name === 'tasks' ? 'h-full min-h-0' : 'min-h-full'"
+          class="app-scroll-area h-full min-h-0 w-full"
+          :class="route.name === 'tasks' ? 'overflow-y-auto md:overflow-hidden' : 'overflow-y-auto'"
         >
           <router-view />
         </div>

@@ -86,7 +86,6 @@ function taskWritePayload(input: PublishTaskInput, operatorId: number) {
     assigneeName: primary?.userName ?? input.assigneeName,
     participantSpec: serializeParticipantSpec(input.participants),
     primaryAssigneeId: primary?.userId ?? 0,
-    needWorkHour: String(input.needWorkHour),
     operatorId,
   }
 }
