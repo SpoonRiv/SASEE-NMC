@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS role_menu_permissions (
 CREATE TABLE IF NOT EXISTS calendar_entries (
     id INTEGER PRIMARY KEY,
     task_id INTEGER,
+    activity_id INTEGER,
     publish_date TEXT NOT NULL,
     activity_title TEXT NOT NULL,
     task_name TEXT NOT NULL,

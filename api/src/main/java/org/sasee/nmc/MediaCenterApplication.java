@@ -14,6 +14,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -55,13 +57,15 @@ public class MediaCenterApplication {
         int port = resolvePort();
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/api", this::handleApi);
+        server.createContext("/", this::handleStatic);
         server.setExecutor(Executors.newFixedThreadPool(8));
         server.start();
-        System.out.println("Media Center API is running at http://localhost:" + port);
+        System.out.println("Media Center is running at http://0.0.0.0:" + port);
     }
 
     private int resolvePort() {
-        String raw = System.getenv().getOrDefault("SASEE_NMC_PORT", "8080").trim();
+        // 平台注入的 PORT 优先，其次兼容本地 SASEE_NMC_PORT，默认 8080。
+        String raw = System.getenv().getOrDefault("PORT", System.getenv().getOrDefault("SASEE_NMC_PORT", "8080")).trim();
         try {
             int port = Integer.parseInt(raw);
             if (port < 1 || port > 65535) {
@@ -69,8 +73,76 @@ public class MediaCenterApplication {
             }
             return port;
         } catch (NumberFormatException exception) {
-            throw new IllegalArgumentException("SASEE_NMC_PORT 必须是 1 到 65535 的整数。");
+            throw new IllegalArgumentException("PORT 必须是 1 到 65535 的整数。");
         }
+    }
+
+    /** 静态资源根目录，默认 dist，可通过 SASEE_NMC_STATIC_DIR 覆盖。 */
+    private static final Path STATIC_ROOT = Path.of(
+        System.getenv().getOrDefault("SASEE_NMC_STATIC_DIR", "dist")
+    );
+
+    private void handleStatic(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())
+            && !"HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(405, -1);
+            exchange.close();
+            return;
+        }
+        String requestPath = exchange.getRequestURI().getPath();
+        String relativePath = "/".equals(requestPath) ? "index.html" : requestPath.substring(1);
+        Path target = STATIC_ROOT.resolve(relativePath).normalize();
+        // 防止路径穿越，并作为 SPA 回退到 index.html。
+        if (!target.startsWith(STATIC_ROOT) || !Files.isRegularFile(target)) {
+            target = STATIC_ROOT.resolve("index.html");
+        }
+        byte[] bytes = Files.readAllBytes(target);
+        Headers headers = exchange.getResponseHeaders();
+        headers.set("Content-Type", staticContentType(target.getFileName().toString()));
+        if ("HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(200, -1);
+        } else {
+            exchange.sendResponseHeaders(200, bytes.length);
+        }
+        try (OutputStream outputStream = exchange.getResponseBody()) {
+            if (!"HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
+                outputStream.write(bytes);
+            }
+        }
+    }
+
+    private String staticContentType(String fileName) {
+        if (fileName.endsWith(".html")) {
+            return "text/html; charset=UTF-8";
+        }
+        if (fileName.endsWith(".js")) {
+            return "application/javascript; charset=UTF-8";
+        }
+        if (fileName.endsWith(".css")) {
+            return "text/css; charset=UTF-8";
+        }
+        if (fileName.endsWith(".png")) {
+            return "image/png";
+        }
+        if (fileName.endsWith(".svg")) {
+            return "image/svg+xml";
+        }
+        if (fileName.endsWith(".jpg") || fileName.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (fileName.endsWith(".ico")) {
+            return "image/x-icon";
+        }
+        if (fileName.endsWith(".woff2")) {
+            return "font/woff2";
+        }
+        if (fileName.endsWith(".json")) {
+            return "application/json; charset=UTF-8";
+        }
+        if (fileName.endsWith(".xlsx")) {
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        }
+        return "application/octet-stream";
     }
 
     private void handleApi(HttpExchange exchange) throws IOException {

@@ -2064,6 +2064,14 @@ public class MediaCenterService {
         if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('calendar_entries') WHERE name='task_id';"))) {
             applySqlScript("ALTER TABLE calendar_entries ADD COLUMN task_id INTEGER REFERENCES tasks(id);");
         }
+        if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('calendar_entries') WHERE name='activity_id';"))) {
+            applySqlScript("""
+                ALTER TABLE calendar_entries ADD COLUMN activity_id INTEGER REFERENCES activities(id);
+                UPDATE calendar_entries SET activity_id = (
+                    SELECT activity_id FROM tasks WHERE tasks.id = calendar_entries.task_id
+                ) WHERE activity_id IS NULL AND task_id IS NOT NULL;
+                """);
+        }
         if ("0".equals(runScalarQuery("SELECT COUNT(*) FROM pragma_table_info('activities') WHERE name='publish_date';"))) {
             applySqlScript("""
                 ALTER TABLE activities ADD COLUMN publish_date TEXT;

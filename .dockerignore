@@ -1,0 +1,15 @@
+.git
+node_modules
+dist
+api/out
+outputs
+logs
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+**/._*
+api/target
+.VSCodeCounter
+api/database/sqlite/*.db
